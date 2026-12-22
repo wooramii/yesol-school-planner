@@ -6,6 +6,7 @@ import test from "node:test";
 const require = createRequire(import.meta.url);
 const schoolDataModule = require("../js/school-data.js");
 const logicModule = require("../js/logic.js");
+const syncModule = require("../js/sync.js");
 const logic = logicModule.createPlannerLogic(schoolDataModule.fallback);
 
 function emptyPlan(overrides = {}) {
@@ -184,5 +185,84 @@ test("중복된 계획과 일정 ID를 거부한다", () => {
   assert.equal(
     logicModule.validBackup({ version: 1, active: plan.id, plans: [plan] }),
     false,
+  );
+});
+
+test("학년·맞춤형 반·연도 프로필과 기존 custom 키를 호환한다", () => {
+  const plan = emptyPlan({ grade: 3, group: 2, year: 2028 });
+  const custom = logic.customCourse(plan, 0);
+  assert.equal(custom.group, 2);
+  assert.equal(custom.name, schoolDataModule.fallback.customGroups[1][0]);
+  assert.equal(
+    logic.schoolCourse({ ...plan, group: 1 }, 0, "custom-0", "custom").group,
+    1,
+  );
+  const migrated = logicModule.migrateState({
+    version: 1,
+    active: plan.id,
+    plans: [
+      {
+        ...plan,
+        year: undefined,
+        profileName: undefined,
+        exceptions: undefined,
+      },
+    ],
+  });
+  assert.equal(migrated.plans[0].year, 2027);
+  assert.deepEqual(migrated.plans[0].exceptions, []);
+  assert.equal(logicModule.validBackup(migrated), true);
+});
+
+test("날짜 예외가 휴강 검증과 시간표 표시 데이터에 반영된다", () => {
+  const plan = emptyPlan({ care: 1140 });
+  const after = logic.getCourses(plan, 0).find((course) => course.slot === "A");
+  plan.schedules.term.events.push(logic.selected(after));
+  plan.exceptions.push({
+    id: "closed-1",
+    date: "2027-03-01", // Monday
+    type: "closure",
+    mode: "term",
+    title: "개교기념일",
+  });
+  const result = logic.compute(plan);
+  assert.equal(logicModule.exceptionDay(plan.exceptions[0]), 0);
+  assert.ok(result.issues.some((issue) => issue.msg.includes("개교기념일")));
+  assert.ok(result.issues.some((issue) => issue.msg.includes("휴강")));
+  assert.ok(result.columns[0].some((event) => event.category === "exception"));
+  assert.ok(!result.columns[0].some((event) => event.category === "school"));
+  assert.equal(
+    logicModule.validBackup({ version: 1, active: plan.id, plans: [plan] }),
+    true,
+  );
+  plan.exceptions[0].date = "2027-02-30";
+  assert.equal(
+    logicModule.validBackup({ version: 1, active: plan.id, plans: [plan] }),
+    false,
+  );
+});
+
+test("동기화 링크 인코딩·디코딩과 revision 비교가 동작한다", () => {
+  const state = logic.initialState();
+  state.revision = 7;
+  state.updatedAt = "2026-12-22T09:00:00.000Z";
+  state.plans[0].name = "한글 계획";
+  const url = syncModule.makeSyncUrl(
+    "https://wooramii.github.io/yesol-school-planner/",
+    state,
+  );
+  const decoded = syncModule.decodePayload(url, (candidate) =>
+    logicModule.validBackup(logicModule.migrateState(candidate)),
+  );
+  assert.equal(decoded.revision, 7);
+  assert.equal(decoded.state.plans[0].name, "한글 계획");
+  assert.equal(syncModule.compareStates({ revision: 6 }, state), "newer");
+  assert.equal(syncModule.compareStates({ revision: 8 }, state), "older");
+  assert.throws(() => syncModule.decodePayload("#sync=not-valid!!"));
+  assert.throws(() =>
+    syncModule.decodePayload(
+      "#sync=" + syncModule.encodeState({ version: 2, plans: [] }),
+      logicModule.validBackup,
+    ),
   );
 });

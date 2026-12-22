@@ -87,7 +87,10 @@
     return Boolean(
       data &&
         data.version === 1 &&
-        data.grade === 1 &&
+        Number.isInteger(data.year) &&
+        Number.isInteger(data.grade) &&
+        data.grade >= 1 &&
+        data.grade <= 6 &&
         Array.isArray(data.afterSchool) &&
         data.afterSchool.length === 5 &&
         data.afterSchool.every(
