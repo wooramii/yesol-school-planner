@@ -108,16 +108,16 @@
           c = document.createElement("canvas");
         c.width = w;
         c.height = h;
-        const ctx = c.getContext("2d");
-        ctx.fillStyle = "#fff";
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = "#203f51";
-        ctx.fillRect(0, 0, w, 82);
-        ctx.fillStyle = "#fff";
-        ctx.font = "bold 30px Malgun Gothic,sans-serif";
-        ctx.fillText("예솔초 " + p.year + " · " + p.name, 30, 40);
-        ctx.font = "17px Malgun Gothic,sans-serif";
-        ctx.fillText(
+        const g = c.getContext("2d");
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, w, h);
+        g.fillStyle = "#203f51";
+        g.fillRect(0, 0, w, 82);
+        g.fillStyle = "#fff";
+        g.font = "bold 30px Malgun Gothic,sans-serif";
+        g.fillText("예솔초 " + p.year + " · " + p.name, 30, 40);
+        g.font = "17px Malgun Gothic,sans-serif";
+        g.fillText(
           (ctx.inTerm(p) ? "학기 중" : "방학 중") +
             " | 돌봄 " +
             ctx.dur(m.totalCare) +
@@ -131,20 +131,20 @@
           30,
           68,
         );
-        ctx.font = "bold 22px Malgun Gothic,sans-serif";
-        ctx.fillStyle = "#203f51";
+        g.font = "bold 22px Malgun Gothic,sans-serif";
+        g.fillStyle = "#203f51";
         for (let d = 0; d < 5; d++)
-          ctx.fillText(ctx.days[d] + "요일", 100 + d * cell + 12, 115);
-        ctx.font = "15px Malgun Gothic,sans-serif";
+          g.fillText(ctx.days[d] + "요일", 100 + d * cell + 12, 115);
+        g.font = "15px Malgun Gothic,sans-serif";
         for (let t = ctx.startView; t <= ctx.endView; t += 30) {
           const y = header + (t - ctx.startView) * k;
-          ctx.strokeStyle = "#dee8ea";
-          ctx.beginPath();
-          ctx.moveTo(90, y);
-          ctx.lineTo(w, y);
-          ctx.stroke();
-          ctx.fillStyle = "#566d79";
-          ctx.fillText(ctx.fmt(t), 20, y + 5);
+          g.strokeStyle = "#dee8ea";
+          g.beginPath();
+          g.moveTo(90, y);
+          g.lineTo(w, y);
+          g.stroke();
+          g.fillStyle = "#566d79";
+          g.fillText(ctx.fmt(t), 20, y + 5);
         }
         const colors = {
           care: ["#d8eee1", "#19583a"],
@@ -165,23 +165,23 @@
               y = header + (e.start - ctx.startView) * k,
               bw = cell / e.lanes - 6,
               bh = (e.end - e.start) * k - 2;
-            ctx.fillStyle = bg;
-            ctx.fillRect(x, y, bw, bh);
-            ctx.fillStyle = fg;
-            ctx.fillRect(x, y, 4, bh);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(x + 8, y, bw - 12, bh);
-            ctx.clip();
-            ctx.font = "bold 16px Malgun Gothic,sans-serif";
-            ctx.fillText(
+            g.fillStyle = bg;
+            g.fillRect(x, y, bw, bh);
+            g.fillStyle = fg;
+            g.fillRect(x, y, 4, bh);
+            g.save();
+            g.beginPath();
+            g.rect(x + 8, y, bw - 12, bh);
+            g.clip();
+            g.font = "bold 16px Malgun Gothic,sans-serif";
+            g.fillText(
               (m.bad.has(e.id) || e.invalid ? "불가 · " : "") + e.name,
               x + 8,
               y + 20,
             );
-            ctx.font = "14px Malgun Gothic,sans-serif";
-            ctx.fillText(ctx.span(e.start, e.end), x + 8, y + 40);
-            ctx.restore();
+            g.font = "14px Malgun Gothic,sans-serif";
+            g.fillText(ctx.span(e.start, e.end), x + 8, y + 40);
+            g.restore();
           }
         }
         c.toBlob((b) => {

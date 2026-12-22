@@ -15,10 +15,13 @@ test("기존 계획을 표시하고 일정 추가·방학 전환이 동작한다
   await page.addInitScript(() => {
     localStorage.setItem(
       "yesol-planner-view-v3",
-      JSON.stringify({ mode: "pc", day: 0 }),
+      JSON.stringify({ mode: "auto", day: 0 }),
     );
   });
   const errors = await openPlanner(page);
+  if (await page.locator("#settingsToggle").isVisible()) {
+    await page.locator("#settingsToggle").click();
+  }
 
   await page.locator("#scenario").selectOption({ index: 0 });
   await page.locator("#exName").fill("E2E 수영");
@@ -72,9 +75,15 @@ test("동기화 링크를 다른 브라우저 컨텍스트에서 확인 후 가�
   browser,
 }) => {
   const errors = await openPlanner(page);
+  if (await page.locator("#settingsToggle").isVisible()) {
+    await page.locator("#settingsToggle").click();
+  }
   await page.locator("#rename").click();
   await page.locator("#actionInput").fill("동기화 E2E 계획");
   await page.locator("#actionApply").click();
+  if (await page.locator("#toolsToggle").isVisible()) {
+    await page.locator("#toolsToggle").click();
+  }
   await page.locator("#syncLink").click();
   await expect(page.locator("#syncDialog")).toContainText("개인정보성");
   const syncUrl = await page.locator("#syncText").inputValue();
@@ -96,6 +105,9 @@ test("동기화 링크를 다른 브라우저 컨텍스트에서 확인 후 가�
 
 test("PNG 다운로드를 생성한다", async ({ page }) => {
   const errors = await openPlanner(page);
+  if (await page.locator("#toolsToggle").isVisible()) {
+    await page.locator("#toolsToggle").click();
+  }
   const downloadPromise = page.waitForEvent("download");
   await page.locator("#png").click();
   const download = await downloadPromise;
