@@ -43,6 +43,9 @@ test("기존 계획을 표시하고 일정 추가·방학 전환이 동작한다
     ),
   ).toBeTruthy();
 
+  if (!(await page.locator("#mode").isVisible())) {
+    await page.locator("#settingsToggle").click();
+  }
   await page.locator("#mode").selectOption("vac");
   await expect(page.locator("#phonePlanSummary")).toContainText("방학 중");
   expect(errors).toEqual([]);
