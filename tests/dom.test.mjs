@@ -87,3 +87,30 @@ test("읽지 못한 저장값은 복구 키에 보존된다", async () => {
   assert.ok(dom.window.document.querySelectorAll("#board .event").length > 0);
   dom.window.close();
 });
+
+test("백업 화면과 실행 취소, 부모별 근무 입력이 동작한다", async () => {
+  const { dom, errors } = await runPlanner();
+  const document = dom.window.document;
+
+  document.querySelector("#backup").click();
+  assert.equal(document.querySelector("#backupDialog").open, true);
+  assert.equal(JSON.parse(document.querySelector("#backupText").value).version, 1);
+  document.querySelector("#backupDialog").close();
+
+  const dadWork = document.querySelector("#dadWork");
+  dadWork.value = "8";
+  dadWork.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  const saved = JSON.parse(
+    dom.window.localStorage.getItem("yesol-planner-v1"),
+  );
+  assert.equal(saved.plans[0].dadWork, 480);
+
+  const beforeClear = document.querySelectorAll("#board .event").length;
+  document.querySelector("#clear").click();
+  document.querySelector("#actionApply").click();
+  assert.equal(document.querySelector("#undo").hidden, false);
+  document.querySelector("#undo").click();
+  assert.equal(document.querySelectorAll("#board .event").length, beforeClear);
+  assert.deepEqual(errors, []);
+  dom.window.close();
+});

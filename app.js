@@ -123,11 +123,33 @@
       $("saved").textContent = "저장 실패 · 백업 권장";
     }
   }
+  let undoState = null;
   function notify(message) {
+    $("undo").hidden = true;
+    undoState = null;
     $("toast").textContent = message;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => ($("toast").textContent = ""), 2800);
   }
+  function offerUndo(message, previousState) {
+    undoState = previousState;
+    $("toast").textContent = message;
+    $("undo").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      $("toast").textContent = "";
+      $("undo").hidden = true;
+      undoState = null;
+    }, 8000);
+  }
+  $("undo").onclick = () => {
+    if (!undoState) return;
+    state = undoState;
+    undoState = null;
+    $("undo").hidden = true;
+    render();
+    notify("이전 상태로 되돌렸습니다.");
+  };
 
   let startView = 510,
     endView = 1140,
@@ -141,8 +163,10 @@
       careMode: p.care,
       dad: fmt(p.dad),
       mom: fmt(p.mom),
-      work: p.work / 60,
-      commute: p.commute,
+      dadWork: (p.dadWork ?? p.work) / 60,
+      dadCommute: p.dadCommute ?? p.commute,
+      momWork: (p.momWork ?? p.work) / 60,
+      momCommute: p.momCommute ?? p.commute,
     }))
       $(id).value = val;
     for (const k of ["selfOK", "rideOK", "earlyOK"]) $(k).checked = p[k];
@@ -669,6 +693,7 @@
     render();
   };
   $("deleteEvent").onclick = () => {
+    const previousState = clone(state);
     const p = P();
     if (editing.category === "care") {
       p.care = 0;
@@ -678,6 +703,7 @@
       );
     $("editor").close();
     render();
+    offerUndo("일정을 삭제했습니다.", previousState);
   };
   function remember(p, e) {
     const v = {
@@ -738,8 +764,10 @@
     "careMode",
     "dad",
     "mom",
-    "work",
-    "commute",
+    "dadWork",
+    "dadCommute",
+    "momWork",
+    "momCommute",
     "selfOK",
     "rideOK",
     "earlyOK",
@@ -751,13 +779,15 @@
       else if (k === "dad" || k === "mom") {
         const v = mins($(k).value);
         if (Number.isFinite(v)) p[k] = v;
-      } else if (k === "work" || k === "commute") {
+      } else if (k.endsWith("Work") || k.endsWith("Commute")) {
         const v = Number($(k).value);
-        if (Number.isFinite(v))
-          p[k] =
-            k === "work"
-              ? Math.round(Math.min(16, Math.max(1, v)) * 60)
-              : Math.round(Math.min(180, Math.max(0, v)));
+        if (Number.isFinite(v)) {
+          p[k] = k.endsWith("Work")
+            ? Math.round(Math.min(16, Math.max(1, v)) * 60)
+            : Math.round(Math.min(180, Math.max(0, v)));
+          p.work = p.dadWork ?? p.work;
+          p.commute = p.dadCommute ?? p.commute;
+        }
       } else p[k] = $(k).checked;
       render();
     };
@@ -818,9 +848,11 @@
       P().name + " 계획을 삭제할까요? 다른 계획은 유지됩니다.",
       null,
       () => {
+        const previousState = clone(state);
         state.plans = state.plans.filter((p) => p.id !== state.active);
         state.active = state.plans[0].id;
         render();
+        offerUndo("계획을 삭제했습니다.", previousState);
       },
       "삭제",
     );
@@ -833,9 +865,11 @@
         " 일정만 비웁니다. 돌봄 신청도 해제됩니다.",
       null,
       () => {
+        const previousState = clone(state);
         P().schedules[P().mode].events = [];
         P().care = 0;
         render();
+        offerUndo("현재 기간 일정을 비웠습니다.", previousState);
       },
       "비우기",
     );
@@ -849,11 +883,60 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  $("backup").onclick = () =>
-    download(
-      new Blob([JSON.stringify(state, null, 2)], { type: "application/json" }),
-      "yesol-planner-backup.json",
+  const backupFileName = "yesol-planner-backup.json";
+  function backupText() {
+    return JSON.stringify(state, null, 2);
+  }
+  $("backup").onclick = () => {
+    $("backupText").value = backupText();
+    $("backupShare").hidden = !(
+      navigator.share &&
+      navigator.canShare &&
+      navigator.canShare({
+        files: [
+          new File([backupText()], backupFileName, {
+            type: "application/json",
+          }),
+        ],
+      })
     );
+    $("backupDialog").showModal();
+  };
+  $("backupDownload").onclick = () => {
+    download(
+      new Blob([backupText()], { type: "application/json" }),
+      backupFileName,
+    );
+    notify("백업 파일 다운로드를 시작했습니다. 다운로드 폴더를 확인하세요.");
+  };
+  $("backupShare").onclick = async () => {
+    try {
+      await navigator.share({
+        title: "예솔 시간표 설정 백업",
+        files: [
+          new File([backupText()], backupFileName, {
+            type: "application/json",
+          }),
+        ],
+      });
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        notify("공유·저장을 열지 못했습니다. 내용 복사를 이용하세요.");
+      }
+    }
+  };
+  $("backupCopy").onclick = async () => {
+    const text = $("backupText");
+    text.focus();
+    text.select();
+    try {
+      await navigator.clipboard.writeText(text.value);
+      notify("백업 내용을 복사했습니다.");
+    } catch {
+      document.execCommand("copy");
+      notify("백업 내용을 선택했습니다. 복사해 보관하세요.");
+    }
+  };
   $("restore").onclick = () => $("file").click();
   $("file").onchange = async () => {
     const f = $("file").files[0];
@@ -868,10 +951,11 @@
         "현재 브라우저에 저장된 계획 전체를 백업 파일의 내용으로 교체합니다.",
         null,
         () => {
+          const previousState = clone(state);
           state = v;
           normalizePlans();
           render();
-          notify("백업을 불러왔습니다.");
+          offerUndo("백업을 불러왔습니다.", previousState);
         },
         "불러오기",
       );
@@ -1221,10 +1305,11 @@
         "을(를) 오른쪽 시간표에서 삭제할까요? 이미 왼쪽에 배치된 일정은 남겨 두며 불가로 표시합니다.",
       null,
       () => {
+        const previousState = clone(state);
         const list = mutableCatalog()[mode];
         state.schoolCatalog[mode] = list.filter((c) => c.id !== record.id);
         render();
-        notify("학교 과목을 삭제했습니다.");
+        offerUndo("학교 과목을 삭제했습니다.", previousState);
       },
       "삭제",
     );
@@ -1473,6 +1558,11 @@
     notify("기존 저장 데이터를 읽지 못해 복구용으로 따로 보관했습니다.");
   }
 
+  if (location.protocol === "https:" && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch((error) => {
+      console.warn("오프라인 캐시를 등록하지 못했습니다.", error);
+    });
+  }
   const sourceLabel = document.createElement("span");
   sourceLabel.className = "muted";
   sourceLabel.textContent = dataSource;

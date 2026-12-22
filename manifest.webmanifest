@@ -1,0 +1,19 @@
+{
+  "name": "예솔초 2027 · 우리 아이 시간표",
+  "short_name": "예솔 시간표",
+  "description": "학교 프로그램과 가족의 하루를 계획하는 시간표 도구",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f7f7",
+  "theme_color": "#203f51",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
