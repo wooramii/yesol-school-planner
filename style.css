@@ -39,3 +39,15 @@
 @media(max-width:560px){.summary{grid-template-columns:repeat(2,1fr)}.rightcol{grid-template-columns:1fr}.rightcol section:last-child{grid-column:auto}.external-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}.source-table td{padding:3px}.source-table .source-card{font-size:10px;padding:5px}.source-table{min-width:390px}.board{min-width:460px}.board-scroll{max-height:620px}}
 @media print{.layout{display:block}.board{min-width:0}.leftcol,.rightcol{display:none!important}.summary{grid-template-columns:repeat(5,1fr)}}
 
+
+/* School catalog editor */
+.school-tools{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:10px 12px;margin-bottom:14px;border:1px solid #cadbe0;border-radius:9px;background:#f2f7f8}
+.school-tools small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.school-tool-buttons{display:flex;gap:6px;flex-wrap:wrap}
+.school-tool-buttons button{font-size:12px;min-height:34px;padding:6px 9px}
+.school-add{display:block;border-style:dashed;border-color:#779ca7;color:#21556a;width:100%;margin:8px 0;font-size:12px}
+.school-edit-active .source-table{outline:2px solid #8ebac3;outline-offset:1px}
+.source-card.school-edit-card{cursor:pointer;border:1px dashed #567c89}
+.school-edit-label{display:inline-block;background:#fff9;border-radius:3px;padding:1px 4px;margin-top:2px;font-size:10px;font-weight:bold}
+#schoolDialogMode{margin-bottom:7px}
+@media print{.school-tools,.school-add{display:none!important}}
