@@ -86,10 +86,29 @@
   let drag = null;
   let action = null;
   let toastTimer;
+  let recoveredRawState = false;
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY));
-    state = validBackup(raw) ? raw : initial();
+    const rawText = localStorage.getItem(KEY);
+    const raw = rawText ? JSON.parse(rawText) : null;
+    if (validBackup(raw)) {
+      state = raw;
+    } else {
+      if (rawText) {
+        localStorage.setItem(KEY + "-recovery", rawText);
+        recoveredRawState = true;
+      }
+      state = initial();
+    }
   } catch {
+    try {
+      const rawText = localStorage.getItem(KEY);
+      if (rawText) {
+        localStorage.setItem(KEY + "-recovery", rawText);
+        recoveredRawState = true;
+      }
+    } catch {
+      // Recovery storage is best-effort; the original value remains untouched here.
+    }
     state = initial();
   }
   normalizePlans();
@@ -1448,6 +1467,9 @@
   day = viewPrefs.day;
   originalDay.value = day;
   render();
+  if (recoveredRawState) {
+    notify("기존 저장 데이터를 읽지 못해 복구용으로 따로 보관했습니다.");
+  }
 
   const sourceLabel = document.createElement("span");
   sourceLabel.className = "muted";
@@ -1458,6 +1480,6 @@
   const p = document.createElement("p");
   p.setAttribute("role", "alert");
   p.textContent =
-    "시간표를 불러오지 못했습니다. 파일 구성과 브라우저 콘솔을 확인하세요.";
+    "시간표를 불러오지 못했습니다. 기존 저장 데이터는 삭제하지 않았으니 새로고침해 주세요.";
   document.querySelector("main").prepend(p);
 });
