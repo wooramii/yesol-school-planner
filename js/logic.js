@@ -42,6 +42,37 @@
         })[character],
     );
   const overlaps = (a, b) => a.start < b.end && b.start < a.end;
+  const exceptionTypes = {
+    closure: "휴업일",
+    discretionary: "재량휴업",
+    "custom-closed": "맞춤형 휴강",
+    "after-closed": "방과후 휴강",
+    "care-closed": "돌봄 휴강",
+  };
+  const isDateString = (value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+      return false;
+    const date = new Date(value + "T00:00:00Z");
+    return (
+      !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+    );
+  };
+  const exceptionDay = (exception) => {
+    if (!isDateString(exception?.date)) return -1;
+    const day = new Date(exception.date + "T00:00:00Z").getUTCDay();
+    return day >= 1 && day <= 5 ? day - 1 : -1;
+  };
+  const isException = (exception) =>
+    Boolean(
+      exception &&
+        typeof exception.id === "string" &&
+        isDateString(exception.date) &&
+        Object.hasOwn(exceptionTypes, exception.type) &&
+        ["term", "vac", "all"].includes(exception.mode) &&
+        typeof exception.title === "string" &&
+        exception.title.trim().length > 0 &&
+        exception.title.length <= 100,
+    );
 
   function mergeIntervals(intervals) {
     const merged = [];
@@ -156,7 +187,10 @@
                 course.max <= 6 &&
                 course.max >= course.min &&
                 (course.category !== "after" ||
-                  ["A", "B"].includes(course.slot)),
+                  ["A", "B"].includes(course.slot)) &&
+                (course.category !== "custom" ||
+                  course.group === undefined ||
+                  [1, 2].includes(course.group)),
             ),
         ),
     );
@@ -166,6 +200,11 @@
     return Boolean(
       state &&
         state.version === 1 &&
+        (state.revision === undefined ||
+          (Number.isInteger(state.revision) && state.revision >= 0)) &&
+        (state.updatedAt === undefined ||
+          (typeof state.updatedAt === "string" &&
+            !Number.isNaN(Date.parse(state.updatedAt)))) &&
         (!Object.hasOwn(state, "schoolCatalog") ||
           validSchoolCatalog(state.schoolCatalog)) &&
         Array.isArray(state.plans) &&
@@ -183,6 +222,19 @@
             ["term", "vac"].includes(plan.mode) &&
             [0, 1020, 1140].includes(plan.care) &&
             [1, 2].includes(plan.group) &&
+            (plan.year === undefined ||
+              (Number.isInteger(plan.year) &&
+                plan.year >= 2020 &&
+                plan.year <= 2040)) &&
+            (plan.profileName === undefined ||
+              (typeof plan.profileName === "string" &&
+                plan.profileName.length <= 100)) &&
+            (plan.exceptions === undefined ||
+              (Array.isArray(plan.exceptions) &&
+                plan.exceptions.length <= 200 &&
+                plan.exceptions.every(isException) &&
+                new Set(plan.exceptions.map((item) => item.id)).size ===
+                  plan.exceptions.length)) &&
             Number.isInteger(plan.grade) &&
             plan.grade >= 1 &&
             plan.grade <= 6 &&
@@ -248,10 +300,31 @@
       return candidate;
     }
     const migrated = clone(candidate);
+    migrated.revision =
+      Number.isInteger(migrated.revision) && migrated.revision >= 0
+        ? migrated.revision
+        : 0;
+    if (
+      typeof migrated.updatedAt !== "string" ||
+      Number.isNaN(Date.parse(migrated.updatedAt))
+    ) {
+      delete migrated.updatedAt;
+    }
     for (const plan of migrated.plans) {
       if (!plan || typeof plan !== "object") continue;
       plan.grade = Number.isInteger(plan.grade) ? plan.grade : 1;
       plan.group = [1, 2].includes(plan.group) ? plan.group : 1;
+      plan.year =
+        Number.isInteger(plan.year) && plan.year >= 2020 && plan.year <= 2040
+          ? plan.year
+          : 2027;
+      plan.profileName =
+        typeof plan.profileName === "string" && plan.profileName.trim()
+          ? plan.profileName.slice(0, 100)
+          : "예솔초 2027 기본 프로필";
+      plan.exceptions = Array.isArray(plan.exceptions)
+        ? plan.exceptions.filter(isException)
+        : [];
       plan.mode = ["term", "vac"].includes(plan.mode) ? plan.mode : "term";
       plan.care = [0, 1020, 1140].includes(plan.care) ? plan.care : 0;
       plan.dad = Number.isFinite(plan.dad) ? plan.dad : 570;
@@ -345,9 +418,10 @@
         ? aStart(day)
         : schoolData.vacation.customStart;
       return {
-        id: "custom-" + day,
+        id: "custom-" + plan.group + "-" + day,
         category: "custom",
         day,
+        group: plan.group,
         name: customGroups[plan.group - 1][day],
         start,
         end: inTerm(plan)
@@ -385,6 +459,7 @@
           const plan = { mode, group: 1 };
           return [
             baseCustomCourse(plan, day),
+            baseCustomCourse({ mode, group: 2 }, day),
             ...getBaseCourses(plan, day).map((course) => ({
               ...course,
               slot: course.id.slice(-1),
@@ -394,23 +469,45 @@
       ]),
     );
 
-    const schoolRecords = (plan, state) =>
-      (state?.schoolCatalog || baseCatalog)[plan.mode];
+    function schoolRecords(plan, state) {
+      const records = (state?.schoolCatalog || baseCatalog)[plan.mode];
+      if (!state?.schoolCatalog) return records;
+      const missingBaseCustom = baseCatalog[plan.mode].filter(
+        (course) =>
+          course.category === "custom" &&
+          !records.some(
+            (item) =>
+              item.category === "custom" &&
+              item.day === course.day &&
+              (item.group || 1) === course.group,
+          ),
+      );
+      return [...records, ...missingBaseCustom];
+    }
     const getCourses = (plan, day, state) =>
       schoolRecords(plan, state).filter(
         (course) => course.category === "after" && course.day === day,
       );
     const getCustomCourses = (plan, day, state) =>
       schoolRecords(plan, state).filter(
-        (course) => course.category === "custom" && course.day === day,
+        (course) =>
+          course.category === "custom" &&
+          course.day === day &&
+          (course.group || 1) === plan.group,
       );
     const customCourse = (plan, day, state) =>
       getCustomCourses(plan, day, state)[0];
-    const schoolCourse = (plan, day, key, category, state) =>
-      (category === "after"
-        ? getCourses(plan, day, state)
-        : getCustomCourses(plan, day, state)
-      ).find((course) => course.id === key);
+    function schoolCourse(plan, day, key, category, state) {
+      const courses =
+        category === "after"
+          ? getCourses(plan, day, state)
+          : getCustomCourses(plan, day, state);
+      return courses.find(
+        (course) =>
+          course.id === key ||
+          (category === "custom" && key === "custom-" + day),
+      );
+    }
     const selected = (course) => ({ ...course, key: course.id, id: uid() });
 
     function defaults(name = "A안 · 돌봄 중심", alternative = false) {
@@ -419,6 +516,9 @@
         name,
         mode: "term",
         grade: 1,
+        year: 2027,
+        profileName: "예솔초 2027 기본 프로필",
+        exceptions: [],
         care: alternative ? 0 : 1140,
         group: 1,
         dad: 570,
@@ -496,7 +596,20 @@
     function initialState() {
       const first = defaults();
       const second = defaults("B안 · 맞춤형 중심", true);
-      return { version: 1, active: first.id, plans: [first, second] };
+      return {
+        version: 1,
+        revision: 0,
+        active: first.id,
+        plans: [first, second],
+      };
+    }
+
+    function exceptionsForDay(plan, day) {
+      return (plan.exceptions || []).filter(
+        (exception) =>
+          exceptionDay(exception) === day &&
+          (exception.mode === "all" || exception.mode === plan.mode),
+      );
     }
 
     function compute(plan, state) {
@@ -542,20 +655,54 @@
         issue(null, "등교 후 출근 가능한 부모가 없습니다.");
       }
 
+      const exceptionsByDay = days.map((_, day) => exceptionsForDay(plan, day));
       for (let day = 0; day < 5; day++) {
         const events = allEvents.filter((event) => event.day === day);
-        const school = inTerm(plan)
-          ? [
-              {
-                id: "school" + day,
-                category: "school",
-                name: "정규수업 · 급식",
-                day,
-                start: schoolData.term.schoolStart,
-                end: schoolEnd(day),
-              },
-            ]
-          : [];
+        const dayExceptions = exceptionsByDay[day];
+        const fullClosure = dayExceptions.some((exception) =>
+          ["closure", "discretionary"].includes(exception.type),
+        );
+        const closedCategories = new Set(
+          dayExceptions.flatMap((exception) =>
+            exception.type === "custom-closed"
+              ? ["custom"]
+              : exception.type === "after-closed"
+                ? ["after"]
+                : exception.type === "care-closed"
+                  ? ["care"]
+                  : [],
+          ),
+        );
+        if (fullClosure) {
+          closedCategories.add("custom");
+          closedCategories.add("after");
+          closedCategories.add("care");
+        }
+        for (const exception of dayExceptions) {
+          issue(
+            day,
+            exception.date +
+              " " +
+              exceptionTypes[exception.type] +
+              " · " +
+              exception.title,
+            [],
+            "warn",
+          );
+        }
+        const school =
+          inTerm(plan) && !fullClosure
+            ? [
+                {
+                  id: "school" + day,
+                  category: "school",
+                  name: "정규수업 · 급식",
+                  day,
+                  start: schoolData.term.schoolStart,
+                  end: schoolEnd(day),
+                },
+              ]
+            : [];
         const schoolEvents = events.filter(
           (event) => event.category !== "external",
         );
@@ -565,15 +712,19 @@
         const dayCareStart = careStart(plan, day);
         const dayRelease = release(plan)[day];
         const dayCareLimit = careLimit(plan);
-        const careBlocks = plan.care
-          ? subtractIntervals(
-              dayCareStart,
-              Math.min(dayRelease, dayCareLimit),
-              schoolEvents,
-            )
-          : [];
+        const careBlocks =
+          plan.care && !closedCategories.has("care")
+            ? subtractIntervals(
+                dayCareStart,
+                Math.min(dayRelease, dayCareLimit),
+                schoolEvents,
+              )
+            : [];
 
-        if (plan.care) {
+        if (plan.care && closedCategories.has("care")) {
+          issue(day, "날짜 예외로 오후돌봄을 이용할 수 없습니다.");
+        }
+        if (plan.care && !closedCategories.has("care")) {
           if (dayRelease < dayCareStart || dayRelease > dayCareLimit) {
             issue(day, "돌봄 하교시간이 운영 범위를 벗어났습니다.");
           }
@@ -601,6 +752,11 @@
         }
 
         for (const event of events) {
+          if (closedCategories.has(event.category)) {
+            issue(day, event.name + "은(는) 날짜 예외로 휴강입니다.", [
+              event.id,
+            ]);
+          }
           if (event.category === "after") {
             const course = getCourses(plan, day, state).find(
               (item) => item.id === event.key,
@@ -793,7 +949,8 @@
           name: "오후돌봄",
           category: "care",
           invalid: Boolean(
-            allEvents.some((event) => event.category === "custom") ||
+            closedCategories.has("care") ||
+              allEvents.some((event) => event.category === "custom") ||
               plan.grade > 2 ||
               dayRelease > dayCareLimit ||
               dayRelease < dayCareStart ||
@@ -816,7 +973,9 @@
           parentArrival,
           ...externalEvents.map((event) => event.end),
         );
-        const gapEvents = subtractIntervals(dayCareStart, horizon, coverage)
+        const gapEvents = (
+          fullClosure ? [] : subtractIntervals(dayCareStart, horizon, coverage)
+        )
           .filter(
             (block) =>
               block.end - block.start > 10 && block.start < parentArrival,
@@ -847,7 +1006,28 @@
         totalEducation += mergeIntervals(
           events.filter((event) => !bad.has(event.id)),
         ).reduce((sum, block) => sum + block.end - block.start, 0);
-        columns.push([...school, ...careEvents, ...gapEvents, ...events]);
+        const exceptionEvents = dayExceptions.map((exception, index) => ({
+          id: "exception-" + exception.id,
+          category: "exception",
+          day,
+          name: exceptionTypes[exception.type] + " · " + exception.title,
+          start: inTerm(plan)
+            ? schoolData.term.schoolStart
+            : schoolData.vacation.careStart,
+          end:
+            (inTerm(plan)
+              ? schoolData.term.schoolStart
+              : schoolData.vacation.careStart) +
+            60 +
+            index * 0,
+        }));
+        columns.push([
+          ...exceptionEvents,
+          ...school,
+          ...careEvents,
+          ...gapEvents,
+          ...events,
+        ]);
       }
 
       if (plan.care && totalCare * 4 < 1800) {
@@ -890,6 +1070,7 @@
         totalGap,
         totalFree,
         columns,
+        exceptionsByDay,
         left: parentArrival,
         errors: issues.filter((item) => item.level === "err").length,
         warnings: issues.filter((item) => item.level === "warn").length,
@@ -915,6 +1096,7 @@
       customCourse,
       schoolCourse,
       selected,
+      exceptionsForDay,
       defaults,
       initialState,
       compute,
@@ -924,6 +1106,9 @@
   return {
     days,
     categories,
+    exceptionTypes,
+    exceptionDay,
+    isException,
     clampRound,
     formatTime,
     parseTime,

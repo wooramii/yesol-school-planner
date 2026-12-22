@@ -3,9 +3,12 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/logic.test.mjs",
-    "test:dom": "node --test tests/dom.test.mjs"
+    "test:dom": "node --test tests/dom.test.mjs",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:dom && npm run test:e2e"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "jsdom": "^27.0.0"
   }
 }
