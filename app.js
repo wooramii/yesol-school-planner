@@ -1,179 +1,1463 @@
-'use strict';
-(async function initPlanner(){
-// Local file execution uses this bundled offline snapshot.
-const fallback={"version":1,"school":"예솔초등학교","year":2027,"grade":1,"customGroup":1,"source":"2027학년도 신입생 입학 안내 (인쇄면 6~7, 16~19, 22, 24, 29~32쪽)","weekdays":["월","화","수","목","금"],"term":{"schoolStart":530,"schoolEnd":[820,820,780,820,780],"aStart":[830,830,790,830,790],"bStart":[920,920,880,920,880],"classMinutes":80,"customMinutes":80,"careEnds":[1020,1140]},"vacation":{"careStart":540,"careEnd":1020,"aStart":570,"bStart":660,"classMinutes":80,"customStart":570,"customEnd":660},"customGroups":[["코딩놀이","체육놀이","생태놀이","미술놀이","창의놀이"],["생태놀이","창의놀이","체육놀이","코딩놀이","미술놀이"]],"afterSchool":[[["웹툰캐릭터디자인",1,4,3,6],["음악줄넘기",1,4,3,6],["요가",1,4,1,6],["급수한자",1,4,1,6]],[["컴퓨터",1,2,3,6],["영어",1,2,3,6],["생명과학",1,2,3,6],["축구",1,2,3,6],["바이올린",1,2,1,6]],[["논술&한국사",1,2,3,6],["미술",1,2,3,6],["배드민턴",1,2,3,6],["바둑&체스",1,2,3,6]],[["영상크리에이터",1,4,3,6],["영어",1,2,3,6],["로봇과학",1,4,3,6],["K-POP댄스",1,2,3,6],["바이올린",1,4,1,6]],[["컴퓨터",1,2,3,6],["캘리그래피",1,2,3,6],["토탈공예",1,2,3,6],["음악줄넘기",1,2,3,6],["주산암산",1,2,1,6]]],"notes":["방과후 배열은 [과목명,A반 최소학년,A반 최대학년,B반 최소학년,B반 최대학년] 순서입니다.","시간은 자정부터의 분 단위입니다.","예정 시간표로 실제 운영은 변경될 수 있습니다."]};
-const validData=d=>d&&d.version===1&&d.grade===1&&Array.isArray(d.afterSchool)&&d.afterSchool.length===5&&d.afterSchool.every(day=>Array.isArray(day)&&day.every(row=>Array.isArray(row)&&row.length===5&&typeof row[0]==='string'))&&Array.isArray(d.customGroups)&&d.customGroups.length>=1&&d.customGroups.every(day=>day.length===5)&&d.term&&['schoolEnd','aStart','bStart'].every(k=>Array.isArray(d.term[k])&&d.term[k].length===5)&&d.vacation;
-let schoolData=fallback,dataSource='내장 오프라인 데이터';
-if(location.protocol!=='file:'){try{const response=await fetch(new URL('data/yesol-2027.json',document.baseURI),{cache:'no-store'});if(!response.ok)throw Error('data load');const candidate=await response.json();if(!validData(candidate))throw Error('data format');schoolData=candidate;dataSource='학교 JSON 데이터';}catch(e){console.warn('학교 데이터 로드 실패. 내장 데이터로 실행합니다.',e);}}
+"use strict";
 
-'use strict';
-const $=id=>document.getElementById(id), days=['월','화','수','목','금'], cats={care:'돌봄',custom:'맞춤형',after:'방과후',external:'외부학원'}, cl=n=>Math.max(0,Math.round(n)), fmt=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'), mins=s=>{if(typeof s!=='string'||!/^\d\d:\d\d$/.test(s))return NaN;const [h,m]=s.split(':').map(Number);return h*60+m}, span=(a,b)=>fmt(a)+'–'+fmt(b), dur=n=>Math.floor(n/60)+'시간 '+n%60+'분', uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9), clone=x=>JSON.parse(JSON.stringify(x)), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const C=schoolData.afterSchool;
-const groups=schoolData.customGroups;
-const schoolEnd=d=>schoolData.term.schoolEnd[d], A=d=>schoolData.term.aStart[d], B=d=>schoolData.term.bStart[d];
-const inTerm=(p)=>p.mode==='term', termEvents=p=>p.schedules[p.mode].events, release=p=>p.schedules[p.mode].release, careStart=(p,d)=>inTerm(p)?schoolEnd(d):schoolData.vacation.careStart, careLimit=p=>inTerm(p)?p.care:schoolData.vacation.careEnd;
-const getBaseCourses=(p,d)=>C[d].flatMap((r,i)=>['A','B'].map((slot,j)=>{const t=inTerm(p)?(j?B(d):A(d)):(j?schoolData.vacation.bStart:schoolData.vacation.aStart);return{id:'after-'+d+'-'+i+'-'+slot,category:'after',day:d,name:r[0]+' '+slot+'반',subject:r[0],start:t,end:t+(inTerm(p)?schoolData.term.classMinutes:schoolData.vacation.classMinutes),min:r[1+2*j],max:r[2+2*j]}}));
-function baseCustomCourse(p,d){const t=inTerm(p)?A(d):schoolData.vacation.customStart;return{id:'custom-'+d,category:'custom',day:d,name:groups[p.group-1][d],start:t,end:inTerm(p)?t+schoolData.term.customMinutes:schoolData.vacation.customEnd,min:1,max:2}}
-function ext(name,day,start=1020,end=1080,lead=15,ride='academy'){return{id:uid(),category:'external',day,name,start,end,lead,ride}}
-const baseCatalog=Object.fromEntries(["term","vac"].map(mode=>[mode,days.flatMap((_,d)=>{const p={mode,group:1};return [baseCustomCourse(p,d),...getBaseCourses(p,d).map(c=>({...c,slot:c.id.slice(-1)}))]})]));
-function validSchoolCatalog(v){return !!v&&["term","vac"].every(mode=>Array.isArray(v[mode])&&v[mode].length<=500&&new Set(v[mode].map(c=>c.id)).size===v[mode].length&&v[mode].every(c=>c&&typeof c.id==="string"&&typeof c.name==="string"&&c.name.trim().length>0&&c.name.length<=150&&["custom","after"].includes(c.category)&&Number.isInteger(c.day)&&c.day>=0&&c.day<5&&Number.isInteger(c.start)&&Number.isInteger(c.end)&&c.start>=0&&c.end<=1439&&c.end>c.start&&Number.isInteger(c.min)&&Number.isInteger(c.max)&&c.min>=1&&c.max<=6&&c.max>=c.min&&(c.category!=="after"||["A","B"].includes(c.slot))))}
-function schoolRecords(p){return (state?.schoolCatalog||baseCatalog)[p.mode]}
-function getCourses(p,d){return schoolRecords(p).filter(c=>c.category==="after"&&c.day===d)}
-function getCustomCourses(p,d){return schoolRecords(p).filter(c=>c.category==="custom"&&c.day===d)}
-function customCourse(p,d){return getCustomCourses(p,d)[0]}
-function schoolCourse(p,d,key,cat){return (cat==="after"?getCourses(p,d):getCustomCourses(p,d)).find(c=>c.id===key)}
-function mutableCatalog(){if(!state.schoolCatalog)state.schoolCatalog=clone(baseCatalog);return state.schoolCatalog}
-function updateScheduledCourse(mode,c){for(const p of state.plans){for(const e of p.schedules[mode].events){if(e.key===c.id){const id=e.id;Object.assign(e,c,{id,key:c.id});}}}}
-function restoreCatalog(){delete state.schoolCatalog;for(const mode of ["term","vac"])for(const c of baseCatalog[mode])updateScheduledCourse(mode,c)}
-function selected(c){return {...c,key:c.id,id:uid()}}
-function defaults(name='A안 · 돌봄 중심',alt=false){const p={id:uid(),name,mode:'term',grade:1,care:alt?0:1140,group:1,dad:570,mom:480,work:540,commute:30,selfOK:false,rideOK:false,earlyOK:false,externalCatalog:[{name:'축구',start:1020,end:1080,lead:20,ride:'academy'},{name:'태권도',start:1020,end:1080,lead:10,ride:'self'},{name:'미술',start:1020,end:1080,lead:20,ride:'academy'}],schedules:{term:{events:[],release:[1000,1000,1000,1050,1000]},vac:{events:[],release:[1000,1000,1000,1020,1000]}}};
-for(const mode of ['term','vac']){p.mode=mode;const e=termEvents(p);e.push(ext('축구',0,1020,1080,20,'academy'),ext('태권도',1,1020,1080,10,'self'),ext('미술',2,1020,1080,20,'academy'),ext('태권도',4,1020,1080,10,'self'));if(mode==='term'){if(alt){for(let d=0;d<5;d++)e.push(selected(customCourse(p,d)));for(const [d,subject] of [[0,'요가'],[1,'바이올린'],[3,'바이올린'],[4,'주산암산']])e.push(selected(getCourses(p,d).find(x=>x.subject===subject&&x.id.endsWith('-B'))))}else{for(const [d,subject] of [[1,'축구'],[2,'바둑&체스'],[3,'로봇과학']])e.push(selected(getCourses(p,d).find(x=>x.subject===subject&&x.id.endsWith('-A'))))}}}p.mode='term';return p}
-const KEY='yesol-planner-v1';let state,day=0,filter='all',editing=null,drag=null,action=null,toastTimer;
-function initial(){const a=defaults(),b=defaults('B안 · 맞춤형 중심',true);return{version:1,active:a.id,plans:[a,b]}}
-function isEvent(e){return e&&typeof e.id==='string'&&['custom','after','external'].includes(e.category)&&Number.isInteger(e.day)&&e.day>=0&&e.day<5&&typeof e.name==='string'&&e.name.length<=150&&Number.isInteger(e.start)&&Number.isInteger(e.end)&&e.start>=0&&e.end<=1440&&e.end>e.start&&(e.category!=='external'||(Number.isFinite(e.lead)&&e.lead>=0&&e.lead<=180&&['academy','self','parent','other'].includes(e.ride)))}
-function validBackup(x){return x&&x.version===1&&(!Object.hasOwn(x,"schoolCatalog")||validSchoolCatalog(x.schoolCatalog))&&Array.isArray(x.plans)&&x.plans.length>0&&x.plans.length<=50&&x.plans.some(p=>p.id===x.active)&&x.plans.every(p=>p&&typeof p.name==='string'&&typeof p.id==='string'&&['term','vac'].includes(p.mode)&&[0,1020,1140].includes(p.care)&&[1,2].includes(p.group)&&Number.isInteger(p.grade)&&p.grade>=1&&p.grade<=6&&['dad','mom','work','commute'].every(k=>Number.isFinite(p[k])&&p[k]>=0)&&p.dad<1440&&p.mom<1440&&p.work<=960&&p.commute<=180&&Array.isArray(p.externalCatalog)&&p.externalCatalog.length<=200&&p.externalCatalog.every(e=>typeof e.name==='string'&&Number.isInteger(e.start)&&Number.isInteger(e.end)&&e.start>=0&&e.end<=1440&&e.end>e.start&&Number.isFinite(e.lead)&&e.lead>=0&&e.lead<=180&&['academy','self','parent','other'].includes(e.ride))&&['term','vac'].every(m=>p.schedules?.[m]&&Array.isArray(p.schedules[m].events)&&p.schedules[m].events.length<=500&&p.schedules[m].events.every(isEvent)&&Array.isArray(p.schedules[m].release)&&p.schedules[m].release.length===5&&p.schedules[m].release.every(t=>Number.isInteger(t)&&t>=0&&t<=1440)))}
-try{const raw=JSON.parse(localStorage.getItem(KEY));state=validBackup(raw)?raw:initial()}catch{state=initial()}
-const P=()=>state.plans.find(p=>p.id===state.active)||state.plans[0];
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state));$('saved').textContent='자동 저장됨'}catch{$('saved').textContent='저장 실패 · 백업 권장'}}
-function notify(msg){$('toast').textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').textContent='',2800)}
-const overlap=(a,b)=>a.start<b.end&&b.start<a.end;
-function merge(xs){const out=[];for(const x of xs.filter(x=>x.end>x.start).sort((a,b)=>a.start-b.start)){const prev=out.at(-1);if(prev&&x.start<=prev.end)prev.end=Math.max(prev.end,x.end);else out.push({start:x.start,end:x.end})}return out}
-function subtract(s,e,blocks){let cur=s,out=[];for(const x of merge(blocks)){if(x.end<=s||x.start>=e)continue;if(x.start>cur)out.push({start:cur,end:Math.min(e,x.start)});cur=Math.max(cur,x.end)}if(cur<e)out.push({start:cur,end:e});return out}
-function compute(p){
-let issues=[],bad=new Set(),totalCare=0,totalEduc=0,totalGap=0,totalFree=0,columns=[];const all=termEvents(p),left=Math.min(p.mom,p.dad)+p.work+p.commute, issue=(d,msg,ids=[],level='err')=>{issues.push({day:d,msg,level});if(level==='err')ids.forEach(id=>bad.add(id))};
-if(p.care&&all.some(e=>e.category==='custom'))issue(null,'돌봄과 맞춤형 프로그램은 중복 신청할 수 없습니다.',all.filter(e=>e.category==='custom').map(e=>e.id));
-if(p.care&&p.grade>2)issue(null,'오후돌봄은 1~2학년 대상입니다.');
-if(Math.max(p.dad,p.mom)<(inTerm(p)?schoolData.term.schoolStart:schoolData.vacation.careStart)+p.commute)issue(null,'등교 후 출근 가능한 부모가 없습니다.');
-for(let d=0;d<5;d++){const es=all.filter(e=>e.day===d);const school=inTerm(p)?[{id:'school'+d,category:'school',name:'정규수업 · 급식',day:d,start:schoolData.term.schoolStart,end:schoolEnd(d)}]:[];const children=es.filter(e=>e.category!=='external');const exs=es.filter(e=>e.category==='external');const cs=careStart(p,d), cr=release(p)[d], limit=careLimit(p);const careBlocks=p.care?subtract(cs,Math.min(cr,limit),children):[];
-if(p.care){if(cr<cs||cr>limit)issue(d,'돌봄 하교시간이 운영 범위를 벗어났습니다.');if(inTerm(p)&&cr<900)issue(d,'15시 이전 귀가는 돌봄 신청 기준과 맞지 않습니다.');if(cr<limit&&!p.earlyOK)issue(d,'돌봄 조기 귀가 가능 여부 확인 필요',[],'warn');let n=careBlocks.reduce((a,b)=>a+b.end-b.start,0);totalCare+=n;if(inTerm(p)&&n<120)issue(d,'실제 돌봄 '+dur(n)+' · 하루 2시간 기준 확인 필요',[],'warn')}
-for(const e of es){if(e.category==='after'){const c=getCourses(p,d).find(c=>c.id===e.key);if(!c){issue(d,'해당 요일에 개설되지 않는 방과후 강좌입니다.',[e.id])}else{if(p.grade<c.min||p.grade>c.max)issue(d,c.name+'은 '+c.min+'~'+c.max+'학년 대상입니다.',[e.id]);if(e.name!==c.name||e.start!==c.start||e.end!==c.end)issue(d,c.name+'의 지정 시간은 '+span(c.start,c.end)+'입니다.',[e.id])}}
-if(e.category==='custom'){const c=schoolCourse(p,d,e.key,'custom');if(p.grade>2)issue(d,'맞춤형 프로그램은 1~2학년 대상입니다.',[e.id]);if(!c){issue(d,'오른쪽 시간표에 없는 맞춤형 과목입니다. 일정을 수정하거나 삭제하세요.',[e.id])}else{if(p.grade<c.min||p.grade>c.max)issue(d,c.name+'은 '+c.min+'~'+c.max+'학년 대상입니다.',[e.id]);if(e.name!==c.name||e.start!==c.start||e.end!==c.end)issue(d,'맞춤형은 지정 요일·전체 시간('+span(c.start,c.end)+') 참여가 필요합니다.',[e.id]);}}
-if(e.category!=='external'&&school.some(s=>overlap(e,s)))issue(d,'정규수업과 '+e.name+'이 겹칩니다.',[e.id]);if(e.category==='external'){if(school.some(s=>overlap(e,s)))issue(d,'정규수업과 '+e.name+'이 겹칩니다.',[e.id]);const pickup=e.start-e.lead;if(p.care&&cr>pickup)issue(d,e.name+' 이동/픽업 '+fmt(pickup)+'까지 학교 출발 필요',[e.id]);if(e.ride==='parent'&&left>pickup)issue(d,'부모 학교 도착 '+fmt(left)+' · '+e.name+' 인솔 불가',[e.id]);if(e.ride==='self'&&!p.selfOK)issue(d,e.name+' 자율귀가·횡단보도 안전 확인 필요',[],'warn');if(e.ride==='academy'&&!p.rideOK)issue(d,e.name+' 학원 차량 인계 확인 필요',[],'warn');}
-for(const f of es){if(e.id>=f.id)continue;if(overlap(e,f))issue(d,e.name+' / '+f.name+' 시간 중복',[e.id,f.id]);if(e.category==='after'&&f.category==='after'&&e.subject===f.subject)issue(d,'같은 방과후 과목 A·B 중복',[e.id,f.id]);if(e.category==='external'&&f.category==='external'){const later=e.start>f.start?e:f,earlier=later===e?f:e;if(earlier.end>later.start-later.lead&&!overlap(e,f))issue(d,'외부학원 간 이동시간 부족',[e.id,f.id]);}}
-if(e.category!=='external'&&p.care&&e.end>cr)issue(d,e.name+' 종료보다 돌봄 하교 예정이 이릅니다.',[e.id]);}
-for(const x of exs){const pickup=x.start-x.lead;for(const y of children)if(y.end>pickup&&y.start<x.start)issue(d,y.name+' 종료 또는 이동시간이 '+x.name+'과 충돌합니다.',[x.id,y.id]);}
-const careEvents=careBlocks.map((x,i)=>({...x,id:'care-'+d+'-'+i,day:d,name:'오후돌봄',category:'care',invalid:!!(all.some(e=>e.category==='custom')||p.grade>2||cr>limit||cr<cs||exs.some(x=>cr>x.start-x.lead))}));
-const careAndLessons=[...careEvents,...children];let coverage=[...school,...careAndLessons,...exs.map(x=>({start:x.start-x.lead,end:x.end}))];const horizon=Math.max(cs,left,...exs.map(x=>x.end));const gapEvents=subtract(cs,horizon,coverage).filter(x=>x.end-x.start>10&&x.start<left).map((x,i)=>({...x,end:Math.min(x.end,left),id:'gap-'+d+'-'+i,category:'gap',day:d,name:'돌봄 공백'})).filter(x=>x.end-x.start>10);for(const g of gapEvents){totalGap+=g.end-g.start;issue(d,span(g.start,g.end)+' · 돌봄 공백 '+(g.end-g.start)+'분',[],'warn')};
-const edu=merge(es.filter(e=>!bad.has(e.id))).reduce((a,b)=>a+b.end-b.start,0);totalEduc+=edu;totalFree+=Math.max(0,Math.min(1260,Math.max(left,...exs.map(x=>x.end)))-Math.max(left,...exs.map(x=>x.end)));
-columns.push([...school,...careEvents,...gapEvents,...es]);}
-if(p.care&&totalCare*4<1800)issue(null,'월 4주 환산 돌봄 '+dur(totalCare*4)+' · 30시간 기준 미달',[]);else if(p.care&&totalCare*4<2400)issue(null,'월 4주 환산 돌봄 '+dur(totalCare*4)+' · 비교표의 40시간 기준 확인',[],'warn');
-return{issues,bad,totalCare,totalEduc,totalGap,columns,left,errors:issues.filter(x=>x.level==='err').length,warnings:issues.filter(x=>x.level==='warn').length};
-}
-let startView=510,endView=1140,scale=1;
-function render(){const p=P(),m=compute(p);day=Number($('day').value??day);for(const [id,val] of Object.entries({mode:p.mode,grade:p.grade,careMode:p.care,group:p.group,dad:fmt(p.dad),mom:fmt(p.mom),work:p.work/60,commute:p.commute}))$(id).value=val;
-for(const k of ['selfOK','rideOK','earlyOK'])$(k).checked=p[k];$('scenario').innerHTML=state.plans.map(x=>'<option value="'+esc(x.id)+'" '+(p.id===x.id?'selected':'')+'>'+esc(x.name)+'</option>').join('');
-$('remove-plan').disabled=state.plans.length===1;
-$('metrics').innerHTML=[['주간 돌봄',dur(m.totalCare),'월 4주 환산 '+dur(m.totalCare*4)],['주간 교육',dur(m.totalEduc),'학교 방과후·맞춤형·외부학원'],['주간 돌봄 공백',dur(m.totalGap),'10분 초과 미보호 구간'],['일정 진단',m.errors+'건 불가 · '+m.warnings+'건 주의','학교 규정 + 시간 충돌']].map(([a,b,c],i)=>'<div class="metric '+(i===3&&m.errors?'bad':'')+'"><div class="small-label">'+a+'</div><div class="value">'+b+'</div><div class="note">'+c+'</div></div>').join('');
-$('releases').innerHTML=days.map((d,i)=>'<label class="small-label" for="rel'+i+'">'+d+'</label><input id="rel'+i+'" type="time" data-release="'+i+'" value="'+fmt(release(p)[i])+'" '+(!p.care?'disabled':'')+'>').join('');
-$('parentInfo').innerHTML='아빠 '+span(p.dad,p.dad+p.work)+' → '+fmt(p.dad+p.work+p.commute)+' 도착<br>엄마 '+span(p.mom,p.mom+p.work)+' → '+fmt(p.mom+p.work+p.commute)+' 도착<br>등교 후 회사 도착 예상 '+fmt((inTerm(p)?schoolData.term.schoolStart:schoolData.vacation.careStart)+p.commute);
-$('issueCount').className='pill '+(m.errors?'error':m.warnings?'warning':'care');$('issueCount').textContent=m.errors?'불가 '+m.errors:m.warnings?'주의 '+m.warnings:'충돌 없음';
-$('issues').innerHTML=m.issues.length?m.issues.map(x=>'<div class="issue '+(x.level==='err'?'err':'')+'"><b>'+ (x.level==='err'?'불가':'주의')+' · '+(x.day===null?'전체':days[x.day]+'요일')+'</b><br>'+esc(x.msg)+'</div>').join(''):'<div class="fine">시간 충돌이 없습니다.</div>';
-renderCatalog();renderBoard(p,m);renderCompare();save()}
-function renderCatalog(){const p=P();$('dayLabel').textContent=days[day]+'요일';let list=[{category:'care',name:'오후돌봄',start:careStart(p,day),end:p.care?careLimit(p):1020,day,id:'care'},customCourse(p,day),...getCourses(p,day),...p.externalCatalog.map((e,i)=>({...e,id:'extcat-'+i,category:'external',day}))];if(filter!=='all')list=list.filter(x=>x.category===filter);$('catalog').innerHTML=list.map((c,i)=>{let invalid=c.min&&(p.grade<c.min||p.grade>c.max);return '<button draggable="true" class="catalog-item '+c.category+(invalid?' error':'')+'" data-cat-index="'+i+'"><b>'+esc(c.name)+'</b><small>'+span(c.start,c.end)+(c.min?' · '+c.min+'~'+c.max+'학년':'')+(invalid?' · 학년 불가':'')+'</small></button>'}).join('');$('catalog').querySelectorAll('button').forEach((el,i)=>{const c=list[i];el.addEventListener('dragstart',e=>{drag={type:'catalog',c};e.dataTransfer.setData('text/plain','yesol');e.dataTransfer.effectAllowed='copy'});el.addEventListener('dragend',()=>drag=null);el.addEventListener('click',()=>openEditor({category:c.category,day:c.day,course:c, start:c.start,end:c.end}))})}
-function layoutEvents(events){const items=events.slice().sort((a,b)=>a.start-b.start||b.end-a.end);const result=[];let group=[],maxEnd=-1;function flush(){const ends=[];for(const e of group){let lane=ends.findIndex(x=>x<=e.start);if(lane<0)lane=ends.length;ends[lane]=e.end;result.push({...e,lane,_group:group})}const count=ends.length;for(const e of result.filter(x=>x._group===group))e.lanes=count;group=[];maxEnd=-1}for(const e of items){if(group.length&&e.start>=maxEnd)flush();group.push(e);maxEnd=Math.max(maxEnd,e.end)}if(group.length)flush();return result}
-function renderBoard(p,m){const board=$('board');const all=m.columns.flat();startView=Math.min(510,...all.map(x=>Math.floor(x.start/30)*30));endView=Math.max(1140,Math.min(1440,Math.ceil(Math.max(m.left,...all.map(x=>x.end))/30)*30));scale=1;const h=(endView-startView)*scale;board.style.setProperty('--row',scale+'px');board.innerHTML='<div class="head"><span class="muted">시간</span></div>'+days.map((d,i)=>'<div class="head '+(day===i?'selected':'')+'"><button type="button" data-day="'+i+'"><b>'+d+'요일</b></button><div class="muted">'+(inTerm(p)?'하교 '+fmt(schoolEnd(i)):'방학')+'</div></div>').join('')+'<div class="time-rail" style="height:'+h+'px">'+Array.from({length:Math.floor((endView-startView)/30)+1},(_,i)=>'<span class="tick" style="top:'+(i*30*scale)+'px">'+fmt(startView+i*30)+'</span>').join('')+'</div>';
-board.querySelectorAll('[data-day]').forEach(el=>el.onclick=()=>{day=Number(el.dataset.day);$('day').value=day;renderCatalog();renderBoard(p,m)});
-for(let d=0;d<5;d++){const col=document.createElement('div');col.className='day-col';col.style.height=h+'px';col.dataset.dayCol=d;for(let t=Math.ceil(startView/60)*60;t<endView;t+=60){const line=document.createElement('div');line.className='hour-line';line.style.top=(t-startView)*scale+'px';col.append(line)}
-const events=layoutEvents(m.columns[d]);for(const e of events){const block=document.createElement('button');block.type='button';const invalid=m.bad.has(e.id)||e.invalid;block.className='event '+e.category+(invalid?' error':'');block.style.top=(e.start-startView)*scale+'px';block.style.height=Math.max(9,(e.end-e.start)*scale-1)+'px';block.style.left='calc('+(e.lane/e.lanes*100)+'% + 2px)';block.style.width='calc('+(100/e.lanes)+'% - 4px)';block.title=e.name+' '+span(e.start,e.end)+(invalid?' · 불가':'');block.innerHTML='<span class="name">'+(invalid?'⚠ 불가 · ':'')+esc(e.name)+'</span><span class="when">'+span(e.start,e.end)+'</span>';if(e.category==='school'||e.category==='gap'){block.tabIndex=-1;block.disabled=true}else{block.draggable=e.category!=='care';block.onclick=ev=>{ev.stopPropagation();openEditor(e.category==='care'?{category:'care',day:d,start:careStart(p,d),end:release(p)[d]}:{...e,existing:true})};if(block.draggable){block.ondragstart=ev=>{drag={type:'event',c:e};ev.dataTransfer.setData('text/plain','yesol');ev.dataTransfer.effectAllowed='move';ev.stopPropagation()};block.ondragend=()=>drag=null}}col.append(block)}
-if(m.left>=startView&&m.left<endView){const line=document.createElement('div');line.className='arrival';line.style.top=(m.left-startView)*scale+'px';line.innerHTML='<span>부모 '+fmt(m.left)+'</span>';col.append(line)}
-const at=ev=>Math.min(1430,Math.max(0,startView+Math.round((ev.clientY-col.getBoundingClientRect().top)/scale/10)*10));
-col.addEventListener('click',ev=>{day=d;$('day').value=d;openEditor({day:d,category:'external',start:at(ev),end:Math.min(1440,at(ev)+60)})});
-col.addEventListener('dragover',ev=>{if(!drag)return;ev.preventDefault();ev.dataTransfer.dropEffect=drag.type==='event'?'move':'copy';col.classList.add('drop-active')});
-col.addEventListener('dragleave',ev=>{if(!col.contains(ev.relatedTarget))col.classList.remove('drop-active')});
-col.addEventListener('drop',ev=>{ev.preventDefault();col.classList.remove('drop-active');if(!drag)return;const data=drag;drag=null;day=d;$('day').value=d;const event=data.c,t=at(ev);if(event.category==='care'){p.care=p.care||1140;release(p)[d]=t;render();notify('돌봄 하교시간을 설정했습니다.');return}let newEvent=data.type==='catalog'?selected(event):clone(event);delete newEvent._group;delete newEvent.lane;delete newEvent.lanes;newEvent.day=d;if(newEvent.category==='external'){newEvent.end=Math.min(1440,t+(event.end-event.start));newEvent.start=t}else if(newEvent.category==='after'||newEvent.category==='custom'){const course=schoolCourse(p,d,newEvent.key,newEvent.category);if(course){newEvent={...selected(course),id:newEvent.id}}}
-if(data.type==='event'){const i=termEvents(p).findIndex(e=>e.id===event.id);if(i>=0)termEvents(p)[i]=newEvent}else termEvents(p).push(newEvent);render();notify('시간표에 반영했습니다.')});board.append(col)}
-}
-function renderCompare(){const p=P();$('comparison').innerHTML='<table><thead><tr><th>계획</th><th>기간</th><th>돌봄/주</th><th>교육/주</th><th>공백/주</th><th>불가</th><th></th></tr></thead><tbody>'+state.plans.map(x=>{const m=compute(x);return '<tr class="'+(p.id===x.id?'active':'')+'"><td><b>'+esc(x.name)+'</b></td><td>'+(x.mode==='term'?'학기':'방학')+'</td><td>'+dur(m.totalCare)+'</td><td>'+dur(m.totalEduc)+'</td><td>'+dur(m.totalGap)+'</td><td><span class="pill '+(m.errors?'error':'care')+'">'+m.errors+'</span></td><td><button data-switch="'+esc(x.id)+'">열기</button></td></tr>'}).join('')+'</tbody></table>';$('comparison').querySelectorAll('[data-switch]').forEach(b=>b.onclick=()=>{state.active=b.dataset.switch;render()})}
-function openEditor(opts){editing=opts;const p=P(),cat=opts.category||'external';$('editorTitle').textContent=opts.existing?'일정 수정':'일정 추가';$('editCategory').value=cat;$('editDay').innerHTML=days.map((d,i)=>'<option value="'+i+'">'+d+'요일</option>').join('');$('editDay').value=opts.day??day;$('editName').value=opts.name||opts.course?.name||'';$('editStart').value=fmt(opts.start??1020);$('editEnd').value=fmt(opts.end??1080);$('editLead').value=opts.lead??opts.course?.lead??15;$('editRide').value=opts.ride??opts.course?.ride??'academy';$('deleteEvent').hidden=!opts.existing&&cat!=='care';$('editError').textContent='';refreshEditor(opts.key||opts.course?.id);$('editor').showModal()}
-function refreshEditor(key){const p=P(),cat=$('editCategory').value,d=Number($('editDay').value);$('courseField').hidden=!(cat==='after'||cat==='custom');$('nameField').hidden=cat!=='external';$('leadField').hidden=cat!=='external';$('rideField').hidden=cat!=='external';$('editStart').disabled=cat!=='external';$('editEnd').disabled=!(cat==='external'||cat==='care');if(cat==='care'){$('editStart').value=fmt(careStart(p,d));$('editEnd').value=fmt(release(p)[d]);$('editHint').textContent='돌봄은 기존 수업 시간을 제외하여 자동 배치합니다.';return}
-if(cat==='external'){$('editHint').textContent='학원 차량은 탑승시각, 직접 이동은 예상 이동시간을 입력하세요.';return}
-const cs=(cat==='after'?getCourses(p,d):getCustomCourses(p,d)).filter(c=>c.min<=1&&c.max>=1);$('editCourse').innerHTML=cs.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+' · '+span(c.start,c.end)+(p.grade<c.min||p.grade>c.max?' · 학년 불가':'')+'</option>').join('');if(cs.some(c=>c.id===key))$('editCourse').value=key;const c=cs.find(c=>c.id===$('editCourse').value);if(!c){$('editStart').value='';$('editEnd').value='';$('editHint').textContent='선택한 요일에 수강 가능한 과목이 없습니다. 오른쪽 시간표에서 과목을 추가하세요.';return}$('editStart').value=fmt(c.start);$('editEnd').value=fmt(c.end);$('editHint').textContent='학교 지정 시간 전체를 사용합니다. 불가 과목도 시뮬레이션할 수 있습니다.'}
-$('editCategory').onchange=()=>refreshEditor();$('editDay').onchange=()=>refreshEditor();$('editCourse').onchange=()=>refreshEditor($('editCourse').value);$('cancelEdit').onclick=()=>$('editor').close();$('editorForm').onsubmit=ev=>{ev.preventDefault();const p=P(),cat=$('editCategory').value,d=Number($('editDay').value),s=mins($('editStart').value),e=mins($('editEnd').value);if(!Number.isFinite(s)||!Number.isFinite(e)||s>=e||e>1440){$('editError').textContent='시작과 종료 시각을 확인하세요.';return}if(cat==='care'){p.care=p.care||1140;release(p)[d]=e;if(editing.existing){p.schedules[p.mode].events=termEvents(p).filter(x=>x.id!==editing.id)}}else{let v;if(cat==='external'){const name=$('editName').value.trim(),lead=Number($('editLead').value);if(!name||!Number.isFinite(lead)||lead<0||lead>180){$('editError').textContent='이름과 이동시간(0~180분)을 확인하세요.';return}v=ext(name,d,s,e,Math.round(lead),$('editRide').value);remember(p,v)}else{const c=schoolCourse(p,d,$('editCourse').value,cat);if(!c){$('editError').textContent='수강 가능한 학교 과목을 선택하세요.';return}v=selected(c)}if(editing.existing){v.id=editing.id;const i=termEvents(p).findIndex(x=>x.id===editing.id);if(i>=0)termEvents(p)[i]=v;else termEvents(p).push(v)}else termEvents(p).push(v)}day=d;$('day').value=day;$('editor').close();render()};
-$('deleteEvent').onclick=()=>{const p=P();if(editing.category==='care'){p.care=0}else p.schedules[p.mode].events=termEvents(p).filter(e=>e.id!==editing.id);$('editor').close();render()};
-function remember(p,e){const v={name:e.name,start:e.start,end:e.end,lead:e.lead,ride:e.ride};const i=p.externalCatalog.findIndex(x=>x.name===e.name);if(i<0)p.externalCatalog.push(v);else p.externalCatalog[i]=v}
-$('addExternal').onsubmit=ev=>{ev.preventDefault();const name=$('exName').value.trim(),s=mins($('exStart').value),e=mins($('exEnd').value),lead=Number($('exLead').value);if(!name||!Number.isFinite(s)||!Number.isFinite(e)||s>=e||e>1440||!Number.isFinite(lead)||lead<0||lead>180){$('exError').textContent='이름, 시간 및 이동시간(0~180분)을 확인하세요.';return}const p=P(),v=ext(name,day,s,e,Math.round(lead),$('exRide').value);remember(p,v);termEvents(p).push(v);$('exName').value='';$('exError').textContent='';render();notify(days[day]+'요일에 추가했습니다.')}
-$('day').onchange=()=>{day=Number($('day').value);renderCatalog();renderBoard(P(),compute(P()))};$('filter').onchange=()=>{filter=$('filter').value;renderCatalog()};
-$('scenario').onchange=()=>{state.active=$('scenario').value;render()};
-for(const k of ['mode','grade','careMode','group','dad','mom','work','commute','selfOK','rideOK','earlyOK'])$(k).onchange=()=>{const p=P();if(k==='mode')p.mode=$('mode').value;else if(k==='group'){p.group=1}else if(k==='careMode')p.care=Number($(k).value);else if(k==='grade')p.grade=Number($(k).value);else if(k==='dad'||k==='mom'){const v=mins($(k).value);if(Number.isFinite(v))p[k]=v}else if(k==='work'||k==='commute'){const v=Number($(k).value);if(Number.isFinite(v))p[k]=k==='work'?Math.round(Math.min(16,Math.max(1,v))*60):Math.round(Math.min(180,Math.max(0,v)))}else p[k]=$(k).checked;render()};
-$('releases').onchange=ev=>{if(ev.target.dataset.release===undefined)return;const t=mins(ev.target.value);if(Number.isFinite(t))release(P())[Number(ev.target.dataset.release)]=t;render()};
-function modal(title,msg,value,fn,verb='확인'){action=fn;$('actionTitle').textContent=title;$('actionText').textContent=msg;$('actionInputWrap').hidden=value===null;$('actionInput').value=value??'';$('actionApply').textContent=verb;$('actionDialog').showModal()}
-$('actionCancel').onclick=()=>$('actionDialog').close();$('actionForm').onsubmit=ev=>{ev.preventDefault();const v=$('actionInput').value.trim();if(!$('actionInputWrap').hidden&&!v)return;const run=action;$('actionDialog').close();run(v)};
-$('copy').onclick=()=>modal('새 계획 만들기','현재 계획의 모든 일정과 설정을 복사합니다.',P().name+' 복사',name=>{const p=clone(P());p.id=uid();p.name=name;state.plans.push(p);state.active=p.id;render()},'복사');
-$('rename').onclick=()=>modal('계획 이름 수정','',P().name,name=>{P().name=name;render()},'저장');
-$('remove-plan').onclick=()=>{if(state.plans.length<=1)return;modal('계획 삭제',P().name+' 계획을 삭제할까요? 다른 계획은 유지됩니다.',null,()=>{state.plans=state.plans.filter(p=>p.id!==state.active);state.active=state.plans[0].id;render()},'삭제')};
-$('clear').onclick=()=>modal('현재 기간 일정 비우기','선택한 계획의 '+(inTerm(P())?'학기':'방학')+' 일정만 비웁니다. 돌봄 신청도 해제됩니다.',null,()=>{P().schedules[P().mode].events=[];P().care=0;render()},'비우기');
-function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-$('backup').onclick=()=>download(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),'yesol-planner-backup.json');$('restore').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{const v=JSON.parse(await f.text());if(!validBackup(v))throw new Error('wrong format');modal('백업 불러오기','현재 브라우저에 저장된 계획 전체를 백업 파일의 내용으로 교체합니다.',null,()=>{state=v;render();notify('백업을 불러왔습니다.')},'불러오기')}catch{notify('유효한 예솔 시간표 백업 파일이 아닙니다.')}};
-$('print').onclick=()=>window.print();
-$('png').onclick=()=>{const p=P(),m=compute(p),w=1500,header=140,cell=(w-100)/5,k=1.45,h=header+(endView-startView)*k+35,c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.fillStyle='#203f51';ctx.fillRect(0,0,w,82);ctx.fillStyle='#fff';ctx.font='bold 30px Malgun Gothic,sans-serif';ctx.fillText('예솔초 2027 · '+p.name,30,40);ctx.font='17px Malgun Gothic,sans-serif';ctx.fillText((inTerm(p)?'학기 중':'방학 중')+' | 돌봄 '+dur(m.totalCare)+' | 교육 '+dur(m.totalEduc)+' | 공백 '+dur(m.totalGap)+' | 불가 '+m.errors+'건',30,68);ctx.font='bold 22px Malgun Gothic,sans-serif';ctx.fillStyle='#203f51';for(let d=0;d<5;d++)ctx.fillText(days[d]+'요일',100+d*cell+12,115);ctx.font='15px Malgun Gothic,sans-serif';for(let t=startView;t<=endView;t+=30){const y=header+(t-startView)*k;ctx.strokeStyle='#dee8ea';ctx.beginPath();ctx.moveTo(90,y);ctx.lineTo(w,y);ctx.stroke();ctx.fillStyle='#566d79';ctx.fillText(fmt(t),20,y+5)}const colors={care:['#d8eee1','#19583a'],custom:['#dceafd','#214c85'],after:['#fbe9b9','#80500b'],external:['#eee1fa','#633981'],school:['#e7edef','#405a69'],gap:['#fff3da','#79571f']};for(let d=0;d<5;d++){for(const e of layoutEvents(m.columns[d])){const [bg,fg]=m.bad.has(e.id)||e.invalid?['#fee1e0','#a52c2a']:colors[e.category],x=100+d*cell+e.lane*cell/e.lanes+3,y=header+(e.start-startView)*k,bw=cell/e.lanes-6,bh=(e.end-e.start)*k-2;ctx.fillStyle=bg;ctx.fillRect(x,y,bw,bh);ctx.fillStyle=fg;ctx.fillRect(x,y,4,bh);ctx.save();ctx.beginPath();ctx.rect(x+8,y,bw-12,bh);ctx.clip();ctx.font='bold 16px Malgun Gothic,sans-serif';ctx.fillText((m.bad.has(e.id)||e.invalid?'불가 · ':'')+e.name,x+8,y+20);ctx.font='14px Malgun Gothic,sans-serif';ctx.fillText(span(e.start,e.end),x+8,y+40);ctx.restore()}}c.toBlob(b=>{if(b)download(b,'yesol-weekly-timetable.png')},'image/png')};
-render();
+(async function initPlanner() {
+  const { data: schoolData, source: dataSource } =
+    await window.YesolSchoolData.loadSchoolData();
+  const logicModule = window.YesolPlannerLogic;
+  const logic = logicModule.createPlannerLogic(schoolData);
+  const {
+    days,
+    categories: cats,
+    formatTime: fmt,
+    parseTime: mins,
+    formatSpan: span,
+    formatDuration: dur,
+    uid,
+    clone,
+    escapeHtml: esc,
+    layoutEvents,
+    validBackup,
+  } = logicModule;
+  const {
+    baseCatalog,
+    schoolEnd,
+    aStart: A,
+    bStart: B,
+    inTerm,
+    termEvents,
+    release,
+    careStart,
+    careLimit,
+    externalEvent: ext,
+    selected,
+    defaults,
+    initialState: initial,
+  } = logic;
 
+  function getCourses(plan, day) {
+    return logic.getCourses(plan, day, state);
+  }
+  function getCustomCourses(plan, day) {
+    return logic.getCustomCourses(plan, day, state);
+  }
+  function customCourse(plan, day) {
+    return logic.customCourse(plan, day, state);
+  }
+  function schoolCourse(plan, day, key, category) {
+    return logic.schoolCourse(plan, day, key, category, state);
+  }
+  function compute(plan) {
+    return logic.compute(plan, state);
+  }
+  function mutableCatalog() {
+    if (!state.schoolCatalog) state.schoolCatalog = clone(baseCatalog);
+    return state.schoolCatalog;
+  }
+  function updateScheduledCourse(mode, course) {
+    for (const plan of state.plans) {
+      for (const event of plan.schedules[mode].events) {
+        if (event.key === course.id) {
+          const id = event.id;
+          Object.assign(event, course, { id, key: course.id });
+        }
+      }
+    }
+  }
+  function restoreCatalog() {
+    delete state.schoolCatalog;
+    for (const mode of ["term", "vac"]) {
+      for (const course of baseCatalog[mode])
+        updateScheduledCourse(mode, course);
+    }
+  }
+  function normalizePlans() {
+    for (const plan of state.plans) {
+      plan.grade = 1;
+      plan.group = 1;
+    }
+  }
 
-// The weekly grid is the workspace. Source tables on the right are fixed school offerings.
-const layoutEl=document.querySelector('.layout'), boardPanel=document.querySelector('.board-panel'), leftCol=document.querySelector('.leftcol'), catalogPanel=leftCol.querySelector('section'), externalPanel=leftCol.querySelectorAll('section')[1];
-layoutEl.prepend(boardPanel);
-const originalDay=$('day'), originalFilter=$('filter'), originalDayLabel=$('dayLabel');
-catalogPanel.classList.add('table-panel');
-catalogPanel.innerHTML='<div class="section-title"><h2>맞춤형 시간표</h2><span class="pill custom">1반</span></div><p class="muted">과목을 왼쪽 같은 요일에 놓으면 지정 시각에 배치됩니다. 편집 모드에서 과목을 클릭해 수정하세요.</p><div class="schedule-scroll" id="customTable" style="margin-top:9px"></div><div class="section-title" style="margin-top:16px"><h2>방과후 시간표</h2><span class="pill after">1학년 수강 가능</span></div><p class="muted">A반과 B반을 구분했습니다. 3학년 이상 강좌는 표시하지 않습니다.</p><div class="schedule-scroll" id="afterTable" style="margin-top:9px"></div><div class="section-title" style="margin-top:16px"><h2>돌봄</h2><span class="pill care">17시 / 19시</span></div><button id="careDrop" class="care care-drop" draggable="true">오후돌봄 · 원하는 하교 시각에 끌어놓기</button><p class="muted" style="margin-top:5px">학교 수업 시간을 제외하고 자동 배치됩니다.</p><div id="legacy" hidden></div>';
-['grade','group'].forEach(id=>$(id).closest('.field').hidden=true);
-const dayBox=document.createElement('div');dayBox.className='field';dayBox.innerHTML='<label for="day">추가할 요일</label>';dayBox.append(originalDay);
-externalPanel.insertBefore(dayBox,externalPanel.querySelector('form'));
-const shortcuts=document.createElement('div');shortcuts.id='externalShortcuts';shortcuts.className='external-shortcuts';externalPanel.insertBefore(shortcuts,externalPanel.querySelector('form'));
-$('legacy').append(originalFilter,originalDayLabel);originalFilter.value='all';
-originalDay.onchange=()=>{day=Number(originalDay.value);renderCatalog();renderBoard(P(),compute(P()))};
-function sourceCard(c){const btn=document.createElement('button');btn.type='button';btn.className='source-card '+c.category;btn.draggable=true;btn.innerHTML='<b>'+esc(c.name)+'</b><small>'+span(c.start,c.end)+'</small>';btn.title=c.name+' · '+days[c.day]+'요일 '+span(c.start,c.end)+' · 클릭하거나 끌어서 추가';btn.ondragstart=ev=>{drag={type:'catalog',c};ev.dataTransfer.setData('text/plain','yesol');ev.dataTransfer.effectAllowed='copy'};btn.ondragend=()=>drag=null;btn.onclick=()=>openEditor({category:c.category,day:c.day,course:c,start:c.start,end:c.end});return btn}
-function makeSourceTable(container,rows){const tbl=document.createElement('table');tbl.className='source-table';tbl.innerHTML='<thead><tr>'+days.map(d=>'<th scope="col">'+d+'요일</th>').join('')+'</tr></thead>';const tb=document.createElement('tbody');for(const cells of rows){const tr=document.createElement('tr');for(const contents of cells){const td=document.createElement('td'),div=document.createElement('div');div.className='source-cell';if(contents.title){const t=document.createElement('span');t.className='source-time';t.textContent=contents.title;div.append(t)}for(const c of contents.courses)div.append(sourceCard(c));if(!contents.courses.length){const t=document.createElement('span');t.className='source-empty';t.textContent='해당 없음';div.append(t)}td.append(div);tr.append(td)}tb.append(tr)}tbl.append(tb);container.replaceChildren(tbl)}
-let schoolEditMode=false, editingSchool=null;
-const schoolTools=document.createElement("div");schoolTools.className="school-tools";schoolTools.innerHTML="<div><b>학교 시간표 관리</b><small id=\"schoolStatus\"></small></div><div class=\"school-tool-buttons\"><button type=\"button\" id=\"editSchool\">시간표 편집</button><button type=\"button\" id=\"restoreSchool\">기본값 불러오기</button></div>";catalogPanel.prepend(schoolTools);
-const customAdd=document.createElement("button");customAdd.type="button";customAdd.className="school-add";customAdd.textContent="+ 맞춤형 과목 추가";document.getElementById("customTable").before(customAdd);
-const afterAdd=document.createElement("button");afterAdd.type="button";afterAdd.className="school-add";afterAdd.textContent="+ 방과후 과목 추가";document.getElementById("afterTable").before(afterAdd);
-const schoolDialog=document.createElement("dialog");schoolDialog.id="schoolDialog";schoolDialog.innerHTML="<form id=\"schoolForm\" novalidate><h2 id=\"schoolDialogTitle\">과목 편집</h2><p class=\"muted\" id=\"schoolDialogMode\"></p><div class=\"form-grid\" style=\"margin-top:12px\"><div class=\"field full\"><label for=\"schoolName\">과목명</label><input id=\"schoolName\" maxlength=\"80\"></div><div class=\"field\"><label for=\"schoolDay\">요일</label><select id=\"schoolDay\"></select></div><div class=\"field\" id=\"schoolSlotField\"><label for=\"schoolSlot\">시간대</label><select id=\"schoolSlot\"><option value=\"A\">A반</option><option value=\"B\">B반</option></select></div><div class=\"field\"><label for=\"schoolStart\">시작</label><input id=\"schoolStart\" type=\"time\"></div><div class=\"field\"><label for=\"schoolEnd\">종료</label><input id=\"schoolEnd\" type=\"time\"></div><div class=\"field full\"><label for=\"schoolMax\">수강 대상 (1학년 포함)</label><select id=\"schoolMax\"></select></div></div><p class=\"muted\" style=\"margin-top:9px\">저장한 과목은 모든 계획에 공통 적용됩니다. 이미 배치된 같은 과목도 수정된 시간과 요일로 변경됩니다.</p><p id=\"schoolFormError\" class=\"danger\" role=\"alert\"></p><div class=\"dialog-actions\"><button type=\"button\" id=\"schoolDelete\" class=\"danger\">과목 삭제</button><button type=\"button\" id=\"schoolCancel\">취소</button><button type=\"submit\" class=\"primary\">저장</button></div></form>";document.body.append(schoolDialog);
-function openSchoolEditor(category,record){const p=P(),d=record?.day??day;editingSchool={category,record:record?clone(record):null,mode:p.mode};$("schoolDialogTitle").textContent=(category==="custom"?"맞춤형":"방과후")+(record?" 과목 수정":" 과목 추가");$("schoolDialogMode").textContent=(p.mode==="term"?"학기 중":"방학 중")+" · 1학년 시간표";$("schoolName").value=record?.subject??record?.name??"";$("schoolDay").innerHTML=days.map((v,i)=>"<option value=\""+i+"\">"+v+"요일</option>").join("");$("schoolDay").value=d;$("schoolSlotField").hidden=category==="custom";$("schoolSlot").value=record?.slot||"A";const st=record?.start??(category==="custom"?(inTerm(p)?A(d):schoolData.vacation.customStart):(inTerm(p)?A(d):schoolData.vacation.aStart));const en=record?.end??(category==="custom"?(inTerm(p)?st+schoolData.term.customMinutes:schoolData.vacation.customEnd):st+(inTerm(p)?schoolData.term.classMinutes:schoolData.vacation.classMinutes));$("schoolStart").value=fmt(st);$("schoolEnd").value=fmt(en);$("schoolMax").innerHTML=Array.from({length:category==="custom"?2:6},(_,i)=>"<option value=\""+(i+1)+"\">"+(i===0?"1학년":("1~"+(i+1)+"학년"))+"</option>").join("");$("schoolMax").value=record?.max??2;$("schoolDelete").hidden=!record;$("schoolFormError").textContent="";schoolDialog.showModal();$("schoolName").focus()}
-$("schoolCancel").onclick=()=>schoolDialog.close();
-$("schoolForm").onsubmit=ev=>{ev.preventDefault();const {category,record,mode}=editingSchool,name=$("schoolName").value.trim(),d=Number($("schoolDay").value),st=mins($("schoolStart").value),en=mins($("schoolEnd").value),max=Number($("schoolMax").value),slot=$("schoolSlot").value;if(!name||!Number.isInteger(st)||!Number.isInteger(en)||st<0||en>1439||st>=en){$("schoolFormError").textContent="과목명과 시작·종료 시간을 확인하세요.";return}const c={id:record?.id||"school-"+uid(),category,day:d,name:category==="after"?name+" "+slot+"반":name,start:st,end:en,min:1,max,...(category==="after"?{subject:name,slot}:{})};const list=mutableCatalog()[mode];if(list.some(x=>x.id!==c.id&&x.category===category&&x.day===d&&x.name===c.name&&x.start===st&&x.end===en)){$("schoolFormError").textContent="동일한 과목이 이미 등록되어 있습니다.";return}const i=list.findIndex(x=>x.id===c.id);if(i<0)list.push(c);else{list[i]=c;updateScheduledCourse(mode,c)}schoolDialog.close();render();notify(record?"학교 과목을 수정했습니다.":"학교 과목을 추가했습니다.")};
-$("schoolDelete").onclick=()=>{const {record,mode}=editingSchool;if(!record)return;schoolDialog.close();modal("학교 과목 삭제",record.name+"을(를) 오른쪽 시간표에서 삭제할까요? 이미 왼쪽에 배치된 일정은 남겨 두며 불가로 표시합니다.",null,()=>{const list=mutableCatalog()[mode];state.schoolCatalog[mode]=list.filter(c=>c.id!==record.id);render();notify("학교 과목을 삭제했습니다.")},"삭제")};
-$("editSchool").onclick=()=>{schoolEditMode=!schoolEditMode;renderCatalog()};
-$("restoreSchool").onclick=()=>modal("학교 기본 시간표 불러오기","학기와 방학의 맞춤형·방과후 시간표 수정사항을 예솔초 안내자료 기준 기본값으로 되돌립니다. 외부학원과 계획은 유지됩니다. 기존 기본 과목 일정은 원래 시간으로 복원되고, 직접 추가한 학교 과목은 불가로 표시됩니다.",null,()=>{restoreCatalog();schoolEditMode=false;render();notify("학교 기본 시간표를 복원했습니다.")},"기본값 복원");
-customAdd.onclick=()=>openSchoolEditor("custom",null);afterAdd.onclick=()=>openSchoolEditor("after",null);
-const originalSourceCard=sourceCard;
-sourceCard=function(c){const b=originalSourceCard(c);if(schoolEditMode&&(c.category==="custom"||c.category==="after")){b.draggable=false;b.ondragstart=null;b.onclick=()=>openSchoolEditor(c.category,c);b.classList.add("school-edit-card");const edit=document.createElement("span");edit.className="school-edit-label";edit.textContent="편집";b.append(edit)}return b};
-renderCatalog=function(){const p=P();day=Number(originalDay.value);originalDayLabel.textContent=days[day]+"요일";$("schoolStatus").textContent=(state.schoolCatalog?"사용자 편집 시간표":"예솔초 기본 시간표")+" · "+(inTerm(p)?"학기 중":"방학 중");$("editSchool").textContent=schoolEditMode?"편집 완료":"시간표 편집";$("editSchool").classList.toggle("primary",schoolEditMode);customAdd.hidden=!schoolEditMode;afterAdd.hidden=!schoolEditMode;catalogPanel.classList.toggle("school-edit-active",schoolEditMode);const eligible=c=>c.min<=1&&c.max>=1;const sorted=xs=>xs.slice().sort((a,b)=>a.start-b.start||a.name.localeCompare(b.name,"ko"));makeSourceTable($("customTable"),[days.map((_,d)=>({title:"",courses:sorted(getCustomCourses(p,d).filter(eligible))}))]);makeSourceTable($("afterTable"),["A","B"].map(slot=>days.map((_,d)=>({title:slot+"반",courses:sorted(getCourses(p,d).filter(c=>c.slot===slot&&eligible(c)))}))));$("externalShortcuts").replaceChildren(...p.externalCatalog.map((e,i)=>sourceCard({...e,id:"extcat-"+i,category:"external",day})));const c={category:"care",name:"오후돌봄",id:"care",day,start:careStart(p,day),end:release(p)[day]};$("careDrop").ondragstart=e=>{drag={type:"catalog",c};e.dataTransfer.setData("text/plain","yesol");e.dataTransfer.effectAllowed="copy"};$("careDrop").ondragend=()=>drag=null;$("careDrop").onclick=()=>openEditor({category:"care",day,start:c.start,end:c.end})};
-const priorRefresh=refreshEditor;
-refreshEditor=function(key){priorRefresh(key);if($('editCategory').value==='after'){const opts=[...$('editCourse').options];for(const option of opts){const c=getCourses(P(),Number($('editDay').value)).find(c=>c.id===option.value);if(c&&c.min>1&&option.value!==key)option.remove()}if(!$('editCourse').value&&$('editCourse').options.length)$('editCourse').selectedIndex=0;const c=getCourses(P(),Number($('editDay').value)).find(c=>c.id===$('editCourse').value);if(c){$('editStart').value=fmt(c.start);$('editEnd').value=fmt(c.end)}}};
-const priorCompute=compute;
-compute=function(p){const result=priorCompute(p);result.totalFree=result.columns.reduce((sum,col,d)=>sum+subtract(Math.min(1260,Math.max(careStart(p,d),result.left)),1260,col.filter(e=>e.category!=='gap'&&e.category!=='school')).reduce((a,b)=>a+b.end-b.start,0),0);return result};
-const previousRender=render;
-render=function(){for(const p of state.plans){p.grade=1;p.group=1}previousRender();if(!$('metrics').textContent.includes('가정 여유시간')){const f=document.createElement('div');f.className='metric';f.innerHTML='<div class="small-label">가정 여유시간</div><div class="value">'+dur(compute(P()).totalFree)+'</div><div class="note">부모 도착 후~21시 (식사 포함)</div>';$('metrics').insertBefore(f,$('metrics').lastElementChild)}};
-const previousCompare=renderCompare;
-renderCompare=function(){previousCompare();const table=$('comparison').querySelector('table');if(table&&!table.textContent.includes('가정 여유')){const rows=[...table.rows];const t=document.createElement('th');t.textContent='가정 여유/주';rows[0].insertBefore(t,rows[0].lastElementChild);state.plans.forEach((p,i)=>{const td=document.createElement('td');td.textContent=dur(compute(p).totalFree);rows[i+1].insertBefore(td,rows[i+1].lastElementChild)})}};
-// Responsive controls: shared timetable state; only its presentation changes.
-const VIEW_KEY="yesol-planner-view-v3";
-function classifyLayout(width,mode){if(mode==="phone")return "phone";if(mode==="pc")return "pc";if(mode==="tablet")return width>=900?"tablet-landscape":"tablet-portrait";return width>=1400?"pc":width>=900?"tablet-landscape":width>=600?"tablet-portrait":"phone"}
-let viewPrefs={mode:"auto",day:0,phoneWeek:false,settings:false,stats:false,tools:false};
-try{const saved=JSON.parse(localStorage.getItem(VIEW_KEY));if(saved&&["auto","pc","tablet","phone"].includes(saved.mode)){viewPrefs={...viewPrefs,...saved,day:Number.isInteger(saved.day)&&saved.day>=0&&saved.day<=4?saved.day:0,phoneWeek:!!saved.phoneWeek,settings:!!saved.settings,stats:!!saved.stats,tools:!!saved.tools}}}catch{}
-function saveView(){try{localStorage.setItem(VIEW_KEY,JSON.stringify(viewPrefs))}catch{}}
-const root=document.documentElement,viewBar=document.createElement("section");viewBar.className="view-controls no-print";viewBar.setAttribute("aria-label","화면 모드 설정");viewBar.innerHTML="<div class=\"view-mode-group\"><label for=\"layoutMode\">화면 모드</label><select id=\"layoutMode\"><option value=\"auto\">자동</option><option value=\"pc\">PC</option><option value=\"tablet\">태블릿</option><option value=\"phone\">휴대폰</option></select><span id=\"layoutStatus\" class=\"view-status\" role=\"status\"></span></div><div class=\"phone-controls\"><button type=\"button\" id=\"settingsToggle\" aria-controls=\"planToolbar\">계획 설정</button><button type=\"button\" id=\"statsToggle\" aria-controls=\"metrics\">통계 보기</button><button type=\"button\" id=\"toolsToggle\" aria-controls=\"exportTools\">내보내기</button></div><p class=\"phone-plan-summary\" id=\"phonePlanSummary\"></p>";
-const toolbar=document.querySelector(".toolbar");toolbar.id="planToolbar";toolbar.before(viewBar);document.querySelector(".top-actions").id="exportTools";
-const mobileNav=document.createElement("section");mobileNav.className="mobile-navigation no-print";mobileNav.setAttribute("aria-label","휴대폰 요일별 시간표");mobileNav.innerHTML="<div class=\"mobile-day-nav\" id=\"mobileDays\"></div><div class=\"mobile-view-actions\"><div class=\"view-segment\" role=\"group\" aria-label=\"시간표 보기\"><button type=\"button\" id=\"dayView\">요일별</button><button type=\"button\" id=\"weekView\">주간 전체</button></div><button type=\"button\" id=\"morningView\" title=\"시간표 상단으로 이동\">오전 ↑</button><button type=\"button\" id=\"afternoonView\" title=\"방과후 시간으로 이동\">오후 ↓</button><button type=\"button\" id=\"courseJump\">과목 선택 ↓</button></div><p id=\"mobileViewNote\" class=\"muted\"></p>";
-const boardTop=boardPanel.querySelector(".board-top");boardTop.append(mobileNav);
-const phoneSourceHeading=document.createElement("p");phoneSourceHeading.className="phone-source-heading muted";catalogPanel.prepend(phoneSourceHeading);
-$("mobileDays").innerHTML=days.map((d,i)=>"<button type=\"button\" data-mobile-day=\""+i+"\" aria-pressed=\"false\">"+d+"</button>").join("");
-function applyDayClasses(){const chosen=String(day);for(const head of $("board").querySelectorAll(".head")){const b=head.querySelector("[data-day]");if(b){head.dataset.uiDay=b.dataset.day;head.classList.toggle("selected-day",b.dataset.day===chosen)}}for(const col of $("board").querySelectorAll(".day-col")){col.dataset.uiDay=col.dataset.dayCol;col.classList.toggle("selected-day",col.dataset.dayCol===chosen)}for(const table of catalogPanel.querySelectorAll(".source-table")){for(const tr of table.rows){[...tr.cells].forEach((cell,i)=>{cell.dataset.uiDay=String(i);cell.classList.toggle("selected-day",String(i)===chosen)})}}for(const b of $("mobileDays").querySelectorAll("button")){const active=b.dataset.mobileDay===chosen;b.setAttribute("aria-pressed",String(active));b.classList.toggle("active",active)}phoneSourceHeading.textContent=days[day]+"요일 수강 가능 과목 · 과목을 터치하여 시간표에 추가";if(viewPrefs.day!==day){viewPrefs.day=day;saveView()}}
-function setMobileDay(i){day=i;originalDay.value=i;render();applyDayClasses()}
-$("mobileDays").querySelectorAll("button").forEach(b=>b.onclick=()=>setMobileDay(Number(b.dataset.mobileDay)));
-const modeNames={pc:"PC","tablet-landscape":"태블릿 가로","tablet-portrait":"태블릿 세로",phone:"휴대폰"};
-function scrollBoardTo(t){const rail=boardPanel.querySelector(".board-scroll");if(rail)rail.scrollTop=Math.max(0,(t-startView)*scale)}
-function applyLayout({jump=false}={}){const previous=root.dataset.layout,next=classifyLayout(window.innerWidth,viewPrefs.mode);root.dataset.layout=next;root.dataset.viewMode=viewPrefs.mode;root.dataset.phoneWeek=String(viewPrefs.phoneWeek);root.dataset.phoneSettings=String(viewPrefs.settings);root.dataset.phoneStats=String(viewPrefs.stats);root.dataset.phoneTools=String(viewPrefs.tools);$("layoutMode").value=viewPrefs.mode;$("layoutStatus").textContent=(viewPrefs.mode==="auto"?"자동 적용 · ":"선택 적용 · ")+modeNames[next];$("settingsToggle").textContent=viewPrefs.settings?"계획 설정 닫기":"계획 설정";$("statsToggle").textContent=viewPrefs.stats?"통계 닫기":"통계 보기";$("toolsToggle").textContent=viewPrefs.tools?"내보내기 닫기":"내보내기";for(const [id,open] of [["settingsToggle",viewPrefs.settings],["statsToggle",viewPrefs.stats],["toolsToggle",viewPrefs.tools]])$(id).setAttribute("aria-expanded",String(open));$("dayView").setAttribute("aria-pressed",String(!viewPrefs.phoneWeek));$("weekView").setAttribute("aria-pressed",String(viewPrefs.phoneWeek));$("dayView").classList.toggle("active",!viewPrefs.phoneWeek);$("weekView").classList.toggle("active",viewPrefs.phoneWeek);$("mobileViewNote").textContent=viewPrefs.phoneWeek?"주간 전체를 좌우로 스크롤하세요. 과목표는 선택 요일만 표시됩니다.":"선택 요일을 크게 표시합니다. 오전·오후 버튼으로 시간대를 이동하세요.";const result=compute(P());$("phonePlanSummary").textContent=P().name+" · "+(inTerm(P())?"학기 중":"방학 중")+" · "+result.errors+"건 불가 / "+result.warnings+"건 주의";applyDayClasses();if(next==="phone"&&(previous!=="phone"||jump)){scrollBoardTo(inTerm(P())?720:540)}}
-$("layoutMode").onchange=()=>{viewPrefs.mode=$("layoutMode").value;saveView();applyLayout({jump:true})};
-for(const [id,key] of [["settingsToggle","settings"],["statsToggle","stats"],["toolsToggle","tools"]])$(id).onclick=()=>{viewPrefs[key]=!viewPrefs[key];saveView();applyLayout();if(key==="tools"&&viewPrefs.tools)document.querySelector(".top-actions").scrollIntoView({behavior:"smooth",block:"nearest"})};
-$("dayView").onclick=()=>{viewPrefs.phoneWeek=false;saveView();applyLayout()};$("weekView").onclick=()=>{viewPrefs.phoneWeek=true;saveView();applyLayout()};$("morningView").onclick=()=>scrollBoardTo(inTerm(P())?510:540);$("afternoonView").onclick=()=>scrollBoardTo(inTerm(P())?780:720);$("courseJump").onclick=()=>catalogPanel.scrollIntoView({behavior:"smooth",block:"start"});
-const responsiveBoard=renderBoard,responsiveCatalog=renderCatalog,responsiveRender=render;
-renderBoard=function(...args){responsiveBoard(...args);applyDayClasses()};renderCatalog=function(...args){responsiveCatalog(...args);applyDayClasses()};
-render=function(...args){responsiveRender(...args);applyLayout()};
-let nextLayoutFrame=0;window.addEventListener("resize",()=>{if(nextLayoutFrame)cancelAnimationFrame(nextLayoutFrame);nextLayoutFrame=requestAnimationFrame(()=>{applyLayout();nextLayoutFrame=0})});
-day=viewPrefs.day;originalDay.value=day;
-applyLayout();
-render();
+  const $ = (id) => document.getElementById(id);
+  const KEY = "yesol-planner-v1";
+  let state;
+  let day = 0;
+  let filter = "all";
+  let editing = null;
+  let drag = null;
+  let action = null;
+  let toastTimer;
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY));
+    state = validBackup(raw) ? raw : initial();
+  } catch {
+    state = initial();
+  }
+  normalizePlans();
+  const P = () =>
+    state.plans.find((plan) => plan.id === state.active) || state.plans[0];
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state));
+      $("saved").textContent = "자동 저장됨";
+    } catch {
+      $("saved").textContent = "저장 실패 · 백업 권장";
+    }
+  }
+  function notify(message) {
+    $("toast").textContent = message;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ($("toast").textContent = ""), 2800);
+  }
 
-const sourceLabel=document.createElement("span");sourceLabel.className="muted";sourceLabel.textContent=dataSource;document.querySelector(".toolbar").append(sourceLabel);
-})().catch(error=>{console.error(error);const p=document.createElement("p");p.setAttribute("role","alert");p.textContent="시간표를 불러오지 못했습니다. 파일 구성과 브라우저 콘솔을 확인하세요.";document.querySelector("main").prepend(p);});
+  let startView = 510,
+    endView = 1140,
+    scale = 1;
+  function render() {
+    const p = P(),
+      m = compute(p);
+    day = Number($("day").value ?? day);
+    for (const [id, val] of Object.entries({
+      mode: p.mode,
+      careMode: p.care,
+      dad: fmt(p.dad),
+      mom: fmt(p.mom),
+      work: p.work / 60,
+      commute: p.commute,
+    }))
+      $(id).value = val;
+    for (const k of ["selfOK", "rideOK", "earlyOK"]) $(k).checked = p[k];
+    $("scenario").innerHTML = state.plans
+      .map(
+        (x) =>
+          '<option value="' +
+          esc(x.id) +
+          '" ' +
+          (p.id === x.id ? "selected" : "") +
+          ">" +
+          esc(x.name) +
+          "</option>",
+      )
+      .join("");
+    $("remove-plan").disabled = state.plans.length === 1;
+    $("metrics").innerHTML = [
+      ["주간 돌봄", dur(m.totalCare), "월 4주 환산 " + dur(m.totalCare * 4)],
+      ["주간 교육", dur(m.totalEduc), "학교 방과후·맞춤형·외부학원"],
+      ["주간 돌봄 공백", dur(m.totalGap), "10분 초과 미보호 구간"],
+      ["가정 여유시간", dur(m.totalFree), "부모 도착 후~21시 (식사 포함)"],
+      [
+        "일정 진단",
+        m.errors + "건 불가 · " + m.warnings + "건 주의",
+        "학교 규정 + 시간 충돌",
+      ],
+    ]
+      .map(
+        ([a, b, c], i) =>
+          '<div class="metric ' +
+          (i === 4 && m.errors ? "bad" : "") +
+          '"><div class="small-label">' +
+          a +
+          '</div><div class="value">' +
+          b +
+          '</div><div class="note">' +
+          c +
+          "</div></div>",
+      )
+      .join("");
+    $("releases").innerHTML = days
+      .map(
+        (d, i) =>
+          '<label class="small-label" for="rel' +
+          i +
+          '">' +
+          d +
+          '</label><input id="rel' +
+          i +
+          '" type="time" data-release="' +
+          i +
+          '" value="' +
+          fmt(release(p)[i]) +
+          '" ' +
+          (!p.care ? "disabled" : "") +
+          ">",
+      )
+      .join("");
+    $("parentInfo").innerHTML =
+      "아빠 " +
+      span(p.dad, p.dad + p.work) +
+      " → " +
+      fmt(p.dad + p.work + p.commute) +
+      " 도착<br>엄마 " +
+      span(p.mom, p.mom + p.work) +
+      " → " +
+      fmt(p.mom + p.work + p.commute) +
+      " 도착<br>등교 후 회사 도착 예상 " +
+      fmt(
+        (inTerm(p)
+          ? schoolData.term.schoolStart
+          : schoolData.vacation.careStart) + p.commute,
+      );
+    $("issueCount").className =
+      "pill " + (m.errors ? "error" : m.warnings ? "warning" : "care");
+    $("issueCount").textContent = m.errors
+      ? "불가 " + m.errors
+      : m.warnings
+        ? "주의 " + m.warnings
+        : "충돌 없음";
+    $("issues").innerHTML = m.issues.length
+      ? m.issues
+          .map(
+            (x) =>
+              '<div class="issue ' +
+              (x.level === "err" ? "err" : "") +
+              '"><b>' +
+              (x.level === "err" ? "불가" : "주의") +
+              " · " +
+              (x.day === null ? "전체" : days[x.day] + "요일") +
+              "</b><br>" +
+              esc(x.msg) +
+              "</div>",
+          )
+          .join("")
+      : '<div class="fine">시간 충돌이 없습니다.</div>';
+    renderCatalog();
+    renderBoard(p, m);
+    renderCompare();
+    save();
+    applyLayout();
+  }
+  function renderCatalog() {
+    const p = P();
+    day = Number(originalDay.value);
+    originalDayLabel.textContent = days[day] + "요일";
+    $("schoolStatus").textContent =
+      (state.schoolCatalog ? "사용자 편집 시간표" : "예솔초 기본 시간표") +
+      " · " +
+      (inTerm(p) ? "학기 중" : "방학 중");
+    $("editSchool").textContent = schoolEditMode ? "편집 완료" : "시간표 편집";
+    $("editSchool").classList.toggle("primary", schoolEditMode);
+    customAdd.hidden = !schoolEditMode;
+    afterAdd.hidden = !schoolEditMode;
+    catalogPanel.classList.toggle("school-edit-active", schoolEditMode);
+    const eligible = (c) => c.min <= 1 && c.max >= 1;
+    const sorted = (xs) =>
+      xs
+        .slice()
+        .sort(
+          (a, b) => a.start - b.start || a.name.localeCompare(b.name, "ko"),
+        );
+    makeSourceTable($("customTable"), [
+      days.map((_, d) => ({
+        title: "",
+        courses: sorted(getCustomCourses(p, d).filter(eligible)),
+      })),
+    ]);
+    makeSourceTable(
+      $("afterTable"),
+      ["A", "B"].map((slot) =>
+        days.map((_, d) => ({
+          title: slot + "반",
+          courses: sorted(
+            getCourses(p, d).filter((c) => c.slot === slot && eligible(c)),
+          ),
+        })),
+      ),
+    );
+    $("externalShortcuts").replaceChildren(
+      ...p.externalCatalog.map((e, i) =>
+        sourceCard({ ...e, id: "extcat-" + i, category: "external", day }),
+      ),
+    );
+    const c = {
+      category: "care",
+      name: "오후돌봄",
+      id: "care",
+      day,
+      start: careStart(p, day),
+      end: release(p)[day],
+    };
+    $("careDrop").ondragstart = (e) => {
+      drag = { type: "catalog", c };
+      e.dataTransfer.setData("text/plain", "yesol");
+      e.dataTransfer.effectAllowed = "copy";
+    };
+    $("careDrop").ondragend = () => (drag = null);
+    $("careDrop").onclick = () =>
+      openEditor({ category: "care", day, start: c.start, end: c.end });
+    applyDayClasses();
+  }
+  function renderBoard(p, m) {
+    const board = $("board");
+    const all = m.columns.flat();
+    startView = Math.min(510, ...all.map((x) => Math.floor(x.start / 30) * 30));
+    endView = Math.max(
+      1140,
+      Math.min(
+        1440,
+        Math.ceil(Math.max(m.left, ...all.map((x) => x.end)) / 30) * 30,
+      ),
+    );
+    scale = 1;
+    const h = (endView - startView) * scale;
+    board.style.setProperty("--row", scale + "px");
+    board.innerHTML =
+      '<div class="head"><span class="muted">시간</span></div>' +
+      days
+        .map(
+          (d, i) =>
+            '<div class="head ' +
+            (day === i ? "selected" : "") +
+            '"><button type="button" data-day="' +
+            i +
+            '"><b>' +
+            d +
+            '요일</b></button><div class="muted">' +
+            (inTerm(p) ? "하교 " + fmt(schoolEnd(i)) : "방학") +
+            "</div></div>",
+        )
+        .join("") +
+      '<div class="time-rail" style="height:' +
+      h +
+      'px">' +
+      Array.from(
+        { length: Math.floor((endView - startView) / 30) + 1 },
+        (_, i) =>
+          '<span class="tick" style="top:' +
+          i * 30 * scale +
+          'px">' +
+          fmt(startView + i * 30) +
+          "</span>",
+      ).join("") +
+      "</div>";
+    board.querySelectorAll("[data-day]").forEach(
+      (el) =>
+        (el.onclick = () => {
+          day = Number(el.dataset.day);
+          $("day").value = day;
+          renderCatalog();
+          renderBoard(p, m);
+        }),
+    );
+    for (let d = 0; d < 5; d++) {
+      const col = document.createElement("div");
+      col.className = "day-col";
+      col.style.height = h + "px";
+      col.dataset.dayCol = d;
+      for (let t = Math.ceil(startView / 60) * 60; t < endView; t += 60) {
+        const line = document.createElement("div");
+        line.className = "hour-line";
+        line.style.top = (t - startView) * scale + "px";
+        col.append(line);
+      }
+      const events = layoutEvents(m.columns[d]);
+      for (const e of events) {
+        const block = document.createElement("button");
+        block.type = "button";
+        const invalid = m.bad.has(e.id) || e.invalid;
+        block.className = "event " + e.category + (invalid ? " error" : "");
+        block.style.top = (e.start - startView) * scale + "px";
+        block.style.height = Math.max(9, (e.end - e.start) * scale - 1) + "px";
+        block.style.left = "calc(" + (e.lane / e.lanes) * 100 + "% + 2px)";
+        block.style.width = "calc(" + 100 / e.lanes + "% - 4px)";
+        block.title =
+          e.name + " " + span(e.start, e.end) + (invalid ? " · 불가" : "");
+        block.innerHTML =
+          '<span class="name">' +
+          (invalid ? "⚠ 불가 · " : "") +
+          esc(e.name) +
+          '</span><span class="when">' +
+          span(e.start, e.end) +
+          "</span>";
+        if (e.category === "school" || e.category === "gap") {
+          block.tabIndex = -1;
+          block.disabled = true;
+        } else {
+          block.draggable = e.category !== "care";
+          block.onclick = (ev) => {
+            ev.stopPropagation();
+            openEditor(
+              e.category === "care"
+                ? {
+                    category: "care",
+                    day: d,
+                    start: careStart(p, d),
+                    end: release(p)[d],
+                  }
+                : { ...e, existing: true },
+            );
+          };
+          if (block.draggable) {
+            block.ondragstart = (ev) => {
+              drag = { type: "event", c: e };
+              ev.dataTransfer.setData("text/plain", "yesol");
+              ev.dataTransfer.effectAllowed = "move";
+              ev.stopPropagation();
+            };
+            block.ondragend = () => (drag = null);
+          }
+        }
+        col.append(block);
+      }
+      if (m.left >= startView && m.left < endView) {
+        const line = document.createElement("div");
+        line.className = "arrival";
+        line.style.top = (m.left - startView) * scale + "px";
+        line.innerHTML = "<span>부모 " + fmt(m.left) + "</span>";
+        col.append(line);
+      }
+      const at = (ev) =>
+        Math.min(
+          1430,
+          Math.max(
+            0,
+            startView +
+              Math.round(
+                (ev.clientY - col.getBoundingClientRect().top) / scale / 10,
+              ) *
+                10,
+          ),
+        );
+      col.addEventListener("click", (ev) => {
+        day = d;
+        $("day").value = d;
+        openEditor({
+          day: d,
+          category: "external",
+          start: at(ev),
+          end: Math.min(1440, at(ev) + 60),
+        });
+      });
+      col.addEventListener("dragover", (ev) => {
+        if (!drag) return;
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = drag.type === "event" ? "move" : "copy";
+        col.classList.add("drop-active");
+      });
+      col.addEventListener("dragleave", (ev) => {
+        if (!col.contains(ev.relatedTarget))
+          col.classList.remove("drop-active");
+      });
+      col.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        col.classList.remove("drop-active");
+        if (!drag) return;
+        const data = drag;
+        drag = null;
+        day = d;
+        $("day").value = d;
+        const event = data.c,
+          t = at(ev);
+        if (event.category === "care") {
+          p.care = p.care || 1140;
+          release(p)[d] = t;
+          render();
+          notify("돌봄 하교시간을 설정했습니다.");
+          return;
+        }
+        let newEvent = data.type === "catalog" ? selected(event) : clone(event);
+        delete newEvent._group;
+        delete newEvent.lane;
+        delete newEvent.lanes;
+        newEvent.day = d;
+        if (newEvent.category === "external") {
+          newEvent.end = Math.min(1440, t + (event.end - event.start));
+          newEvent.start = t;
+        } else if (
+          newEvent.category === "after" ||
+          newEvent.category === "custom"
+        ) {
+          const course = schoolCourse(p, d, newEvent.key, newEvent.category);
+          if (course) {
+            newEvent = { ...selected(course), id: newEvent.id };
+          }
+        }
+        if (data.type === "event") {
+          const i = termEvents(p).findIndex((e) => e.id === event.id);
+          if (i >= 0) termEvents(p)[i] = newEvent;
+        } else termEvents(p).push(newEvent);
+        render();
+        notify("시간표에 반영했습니다.");
+      });
+      board.append(col);
+    }
+    applyDayClasses();
+  }
+  function renderCompare() {
+    const p = P();
+    $("comparison").innerHTML =
+      "<table><thead><tr><th>계획</th><th>기간</th><th>돌봄/주</th><th>교육/주</th><th>공백/주</th><th>가정 여유/주</th><th>불가</th><th></th></tr></thead><tbody>" +
+      state.plans
+        .map((x) => {
+          const m = compute(x);
+          return (
+            '<tr class="' +
+            (p.id === x.id ? "active" : "") +
+            '"><td><b>' +
+            esc(x.name) +
+            "</b></td><td>" +
+            (x.mode === "term" ? "학기" : "방학") +
+            "</td><td>" +
+            dur(m.totalCare) +
+            "</td><td>" +
+            dur(m.totalEduc) +
+            "</td><td>" +
+            dur(m.totalGap) +
+            '</td><td><span class="pill ' +
+            (m.errors ? "error" : "care") +
+            '">' +
+            m.errors +
+            '</span></td><td><button data-switch="' +
+            esc(x.id) +
+            '">열기</button></td></tr>'
+          );
+        })
+        .join("") +
+      "</tbody></table>";
+    $("comparison")
+      .querySelectorAll("[data-switch]")
+      .forEach(
+        (b) =>
+          (b.onclick = () => {
+            state.active = b.dataset.switch;
+            render();
+          }),
+      );
+  }
+  function openEditor(opts) {
+    editing = opts;
+    const p = P(),
+      cat = opts.category || "external";
+    $("editorTitle").textContent = opts.existing ? "일정 수정" : "일정 추가";
+    $("editCategory").value = cat;
+    $("editDay").innerHTML = days
+      .map((d, i) => '<option value="' + i + '">' + d + "요일</option>")
+      .join("");
+    $("editDay").value = opts.day ?? day;
+    $("editName").value = opts.name || opts.course?.name || "";
+    $("editStart").value = fmt(opts.start ?? 1020);
+    $("editEnd").value = fmt(opts.end ?? 1080);
+    $("editLead").value = opts.lead ?? opts.course?.lead ?? 15;
+    $("editRide").value = opts.ride ?? opts.course?.ride ?? "academy";
+    $("deleteEvent").hidden = !opts.existing && cat !== "care";
+    $("editError").textContent = "";
+    refreshEditor(opts.key || opts.course?.id);
+    $("editor").showModal();
+  }
+  function refreshEditor(key) {
+    const p = P(),
+      cat = $("editCategory").value,
+      d = Number($("editDay").value);
+    $("courseField").hidden = !(cat === "after" || cat === "custom");
+    $("nameField").hidden = cat !== "external";
+    $("leadField").hidden = cat !== "external";
+    $("rideField").hidden = cat !== "external";
+    $("editStart").disabled = cat !== "external";
+    $("editEnd").disabled = !(cat === "external" || cat === "care");
+    if (cat === "care") {
+      $("editStart").value = fmt(careStart(p, d));
+      $("editEnd").value = fmt(release(p)[d]);
+      $("editHint").textContent =
+        "돌봄은 기존 수업 시간을 제외하여 자동 배치합니다.";
+      return;
+    }
+    if (cat === "external") {
+      $("editHint").textContent =
+        "학원 차량은 탑승시각, 직접 이동은 예상 이동시간을 입력하세요.";
+      return;
+    }
+    const cs = (
+      cat === "after" ? getCourses(p, d) : getCustomCourses(p, d)
+    ).filter((c) => c.min <= 1 && c.max >= 1);
+    $("editCourse").innerHTML = cs
+      .map(
+        (c) =>
+          '<option value="' +
+          esc(c.id) +
+          '">' +
+          esc(c.name) +
+          " · " +
+          span(c.start, c.end) +
+          (p.grade < c.min || p.grade > c.max ? " · 학년 불가" : "") +
+          "</option>",
+      )
+      .join("");
+    if (cs.some((c) => c.id === key)) $("editCourse").value = key;
+    const c = cs.find((c) => c.id === $("editCourse").value);
+    if (!c) {
+      $("editStart").value = "";
+      $("editEnd").value = "";
+      $("editHint").textContent =
+        "선택한 요일에 수강 가능한 과목이 없습니다. 오른쪽 시간표에서 과목을 추가하세요.";
+      return;
+    }
+    $("editStart").value = fmt(c.start);
+    $("editEnd").value = fmt(c.end);
+    $("editHint").textContent =
+      "학교 지정 시간 전체를 사용합니다. 불가 과목도 시뮬레이션할 수 있습니다.";
+  }
+  $("editCategory").onchange = () => refreshEditor();
+  $("editDay").onchange = () => refreshEditor();
+  $("editCourse").onchange = () => refreshEditor($("editCourse").value);
+  $("cancelEdit").onclick = () => $("editor").close();
+  $("editorForm").onsubmit = (ev) => {
+    ev.preventDefault();
+    const p = P(),
+      cat = $("editCategory").value,
+      d = Number($("editDay").value),
+      s = mins($("editStart").value),
+      e = mins($("editEnd").value);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || s >= e || e > 1440) {
+      $("editError").textContent = "시작과 종료 시각을 확인하세요.";
+      return;
+    }
+    if (cat === "care") {
+      p.care = p.care || 1140;
+      release(p)[d] = e;
+      if (editing.existing) {
+        p.schedules[p.mode].events = termEvents(p).filter(
+          (x) => x.id !== editing.id,
+        );
+      }
+    } else {
+      let v;
+      if (cat === "external") {
+        const name = $("editName").value.trim(),
+          lead = Number($("editLead").value);
+        if (!name || !Number.isFinite(lead) || lead < 0 || lead > 180) {
+          $("editError").textContent = "이름과 이동시간(0~180분)을 확인하세요.";
+          return;
+        }
+        v = ext(name, d, s, e, Math.round(lead), $("editRide").value);
+        remember(p, v);
+      } else {
+        const c = schoolCourse(p, d, $("editCourse").value, cat);
+        if (!c) {
+          $("editError").textContent = "수강 가능한 학교 과목을 선택하세요.";
+          return;
+        }
+        v = selected(c);
+      }
+      if (editing.existing) {
+        v.id = editing.id;
+        const i = termEvents(p).findIndex((x) => x.id === editing.id);
+        if (i >= 0) termEvents(p)[i] = v;
+        else termEvents(p).push(v);
+      } else termEvents(p).push(v);
+    }
+    day = d;
+    $("day").value = day;
+    $("editor").close();
+    render();
+  };
+  $("deleteEvent").onclick = () => {
+    const p = P();
+    if (editing.category === "care") {
+      p.care = 0;
+    } else
+      p.schedules[p.mode].events = termEvents(p).filter(
+        (e) => e.id !== editing.id,
+      );
+    $("editor").close();
+    render();
+  };
+  function remember(p, e) {
+    const v = {
+      name: e.name,
+      start: e.start,
+      end: e.end,
+      lead: e.lead,
+      ride: e.ride,
+    };
+    const i = p.externalCatalog.findIndex((x) => x.name === e.name);
+    if (i < 0) p.externalCatalog.push(v);
+    else p.externalCatalog[i] = v;
+  }
+  $("addExternal").onsubmit = (ev) => {
+    ev.preventDefault();
+    const name = $("exName").value.trim(),
+      s = mins($("exStart").value),
+      e = mins($("exEnd").value),
+      lead = Number($("exLead").value);
+    if (
+      !name ||
+      !Number.isFinite(s) ||
+      !Number.isFinite(e) ||
+      s >= e ||
+      e > 1440 ||
+      !Number.isFinite(lead) ||
+      lead < 0 ||
+      lead > 180
+    ) {
+      $("exError").textContent =
+        "이름, 시간 및 이동시간(0~180분)을 확인하세요.";
+      return;
+    }
+    const p = P(),
+      v = ext(name, day, s, e, Math.round(lead), $("exRide").value);
+    remember(p, v);
+    termEvents(p).push(v);
+    $("exName").value = "";
+    $("exError").textContent = "";
+    render();
+    notify(days[day] + "요일에 추가했습니다.");
+  };
+  $("day").onchange = () => {
+    day = Number($("day").value);
+    renderCatalog();
+    renderBoard(P(), compute(P()));
+  };
+  $("filter").onchange = () => {
+    filter = $("filter").value;
+    renderCatalog();
+  };
+  $("scenario").onchange = () => {
+    state.active = $("scenario").value;
+    render();
+  };
+  for (const k of [
+    "mode",
+    "careMode",
+    "dad",
+    "mom",
+    "work",
+    "commute",
+    "selfOK",
+    "rideOK",
+    "earlyOK",
+  ])
+    $(k).onchange = () => {
+      const p = P();
+      if (k === "mode") p.mode = $("mode").value;
+      else if (k === "careMode") p.care = Number($(k).value);
+      else if (k === "dad" || k === "mom") {
+        const v = mins($(k).value);
+        if (Number.isFinite(v)) p[k] = v;
+      } else if (k === "work" || k === "commute") {
+        const v = Number($(k).value);
+        if (Number.isFinite(v))
+          p[k] =
+            k === "work"
+              ? Math.round(Math.min(16, Math.max(1, v)) * 60)
+              : Math.round(Math.min(180, Math.max(0, v)));
+      } else p[k] = $(k).checked;
+      render();
+    };
+  $("releases").onchange = (ev) => {
+    if (ev.target.dataset.release === undefined) return;
+    const t = mins(ev.target.value);
+    if (Number.isFinite(t)) release(P())[Number(ev.target.dataset.release)] = t;
+    render();
+  };
+  function modal(title, msg, value, fn, verb = "확인") {
+    action = fn;
+    $("actionTitle").textContent = title;
+    $("actionText").textContent = msg;
+    $("actionInputWrap").hidden = value === null;
+    $("actionInput").value = value ?? "";
+    $("actionApply").textContent = verb;
+    $("actionDialog").showModal();
+  }
+  $("actionCancel").onclick = () => $("actionDialog").close();
+  $("actionForm").onsubmit = (ev) => {
+    ev.preventDefault();
+    const v = $("actionInput").value.trim();
+    if (!$("actionInputWrap").hidden && !v) return;
+    const run = action;
+    $("actionDialog").close();
+    run(v);
+  };
+  $("copy").onclick = () =>
+    modal(
+      "새 계획 만들기",
+      "현재 계획의 모든 일정과 설정을 복사합니다.",
+      P().name + " 복사",
+      (name) => {
+        const p = clone(P());
+        p.id = uid();
+        p.name = name;
+        state.plans.push(p);
+        state.active = p.id;
+        render();
+      },
+      "복사",
+    );
+  $("rename").onclick = () =>
+    modal(
+      "계획 이름 수정",
+      "",
+      P().name,
+      (name) => {
+        P().name = name;
+        render();
+      },
+      "저장",
+    );
+  $("remove-plan").onclick = () => {
+    if (state.plans.length <= 1) return;
+    modal(
+      "계획 삭제",
+      P().name + " 계획을 삭제할까요? 다른 계획은 유지됩니다.",
+      null,
+      () => {
+        state.plans = state.plans.filter((p) => p.id !== state.active);
+        state.active = state.plans[0].id;
+        render();
+      },
+      "삭제",
+    );
+  };
+  $("clear").onclick = () =>
+    modal(
+      "현재 기간 일정 비우기",
+      "선택한 계획의 " +
+        (inTerm(P()) ? "학기" : "방학") +
+        " 일정만 비웁니다. 돌봄 신청도 해제됩니다.",
+      null,
+      () => {
+        P().schedules[P().mode].events = [];
+        P().care = 0;
+        render();
+      },
+      "비우기",
+    );
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob),
+      a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  $("backup").onclick = () =>
+    download(
+      new Blob([JSON.stringify(state, null, 2)], { type: "application/json" }),
+      "yesol-planner-backup.json",
+    );
+  $("restore").onclick = () => $("file").click();
+  $("file").onchange = async () => {
+    const f = $("file").files[0];
+    $("file").value = "";
+    if (!f) return;
+    try {
+      const v = JSON.parse(await f.text());
+      if (!validBackup(v)) throw new Error("wrong format");
+      modal(
+        "백업 불러오기",
+        "현재 브라우저에 저장된 계획 전체를 백업 파일의 내용으로 교체합니다.",
+        null,
+        () => {
+          state = v;
+          normalizePlans();
+          render();
+          notify("백업을 불러왔습니다.");
+        },
+        "불러오기",
+      );
+    } catch {
+      notify("유효한 예솔 시간표 백업 파일이 아닙니다.");
+    }
+  };
+  $("print").onclick = () => window.print();
+  $("png").onclick = () => {
+    const p = P(),
+      m = compute(p),
+      w = 1500,
+      header = 140,
+      cell = (w - 100) / 5,
+      k = 1.45,
+      h = header + (endView - startView) * k + 35,
+      c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#203f51";
+    ctx.fillRect(0, 0, w, 82);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 30px Malgun Gothic,sans-serif";
+    ctx.fillText("예솔초 2027 · " + p.name, 30, 40);
+    ctx.font = "17px Malgun Gothic,sans-serif";
+    ctx.fillText(
+      (inTerm(p) ? "학기 중" : "방학 중") +
+        " | 돌봄 " +
+        dur(m.totalCare) +
+        " | 교육 " +
+        dur(m.totalEduc) +
+        " | 공백 " +
+        dur(m.totalGap) +
+        " | 불가 " +
+        m.errors +
+        "건",
+      30,
+      68,
+    );
+    ctx.font = "bold 22px Malgun Gothic,sans-serif";
+    ctx.fillStyle = "#203f51";
+    for (let d = 0; d < 5; d++)
+      ctx.fillText(days[d] + "요일", 100 + d * cell + 12, 115);
+    ctx.font = "15px Malgun Gothic,sans-serif";
+    for (let t = startView; t <= endView; t += 30) {
+      const y = header + (t - startView) * k;
+      ctx.strokeStyle = "#dee8ea";
+      ctx.beginPath();
+      ctx.moveTo(90, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+      ctx.fillStyle = "#566d79";
+      ctx.fillText(fmt(t), 20, y + 5);
+    }
+    const colors = {
+      care: ["#d8eee1", "#19583a"],
+      custom: ["#dceafd", "#214c85"],
+      after: ["#fbe9b9", "#80500b"],
+      external: ["#eee1fa", "#633981"],
+      school: ["#e7edef", "#405a69"],
+      gap: ["#fff3da", "#79571f"],
+    };
+    for (let d = 0; d < 5; d++) {
+      for (const e of layoutEvents(m.columns[d])) {
+        const [bg, fg] =
+            m.bad.has(e.id) || e.invalid
+              ? ["#fee1e0", "#a52c2a"]
+              : colors[e.category],
+          x = 100 + d * cell + (e.lane * cell) / e.lanes + 3,
+          y = header + (e.start - startView) * k,
+          bw = cell / e.lanes - 6,
+          bh = (e.end - e.start) * k - 2;
+        ctx.fillStyle = bg;
+        ctx.fillRect(x, y, bw, bh);
+        ctx.fillStyle = fg;
+        ctx.fillRect(x, y, 4, bh);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x + 8, y, bw - 12, bh);
+        ctx.clip();
+        ctx.font = "bold 16px Malgun Gothic,sans-serif";
+        ctx.fillText(
+          (m.bad.has(e.id) || e.invalid ? "불가 · " : "") + e.name,
+          x + 8,
+          y + 20,
+        );
+        ctx.font = "14px Malgun Gothic,sans-serif";
+        ctx.fillText(span(e.start, e.end), x + 8, y + 40);
+        ctx.restore();
+      }
+    }
+    c.toBlob((b) => {
+      if (b) download(b, "yesol-weekly-timetable.png");
+    }, "image/png");
+  };
+  // The weekly grid is the workspace. Source tables on the right are fixed school offerings.
+  const layoutEl = document.querySelector(".layout"),
+    boardPanel = document.querySelector(".board-panel"),
+    leftCol = document.querySelector(".leftcol"),
+    catalogPanel = leftCol.querySelector("section"),
+    externalPanel = leftCol.querySelectorAll("section")[1];
+  layoutEl.prepend(boardPanel);
+  const originalDay = $("day"),
+    originalFilter = $("filter"),
+    originalDayLabel = $("dayLabel");
+  catalogPanel.classList.add("table-panel");
+  catalogPanel.innerHTML =
+    '<div class="section-title"><h2>맞춤형 시간표</h2><span class="pill custom">1반</span></div><p class="muted">과목을 왼쪽 같은 요일에 놓으면 지정 시각에 배치됩니다. 편집 모드에서 과목을 클릭해 수정하세요.</p><div class="schedule-scroll" id="customTable" style="margin-top:9px"></div><div class="section-title" style="margin-top:16px"><h2>방과후 시간표</h2><span class="pill after">1학년 수강 가능</span></div><p class="muted">A반과 B반을 구분했습니다. 3학년 이상 강좌는 표시하지 않습니다.</p><div class="schedule-scroll" id="afterTable" style="margin-top:9px"></div><div class="section-title" style="margin-top:16px"><h2>돌봄</h2><span class="pill care">17시 / 19시</span></div><button id="careDrop" class="care care-drop" draggable="true">오후돌봄 · 원하는 하교 시각에 끌어놓기</button><p class="muted" style="margin-top:5px">학교 수업 시간을 제외하고 자동 배치됩니다.</p><div id="legacy" hidden></div>';
+  const dayBox = document.createElement("div");
+  dayBox.className = "field";
+  dayBox.innerHTML = '<label for="day">추가할 요일</label>';
+  dayBox.append(originalDay);
+  externalPanel.insertBefore(dayBox, externalPanel.querySelector("form"));
+  const shortcuts = document.createElement("div");
+  shortcuts.id = "externalShortcuts";
+  shortcuts.className = "external-shortcuts";
+  externalPanel.insertBefore(shortcuts, externalPanel.querySelector("form"));
+  $("legacy").append(originalFilter, originalDayLabel);
+  originalFilter.value = "all";
+  originalDay.onchange = () => {
+    day = Number(originalDay.value);
+    renderCatalog();
+    renderBoard(P(), compute(P()));
+  };
+  function sourceCard(c) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "source-card " + c.category;
+    btn.draggable = true;
+    btn.innerHTML =
+      "<b>" + esc(c.name) + "</b><small>" + span(c.start, c.end) + "</small>";
+    btn.title =
+      c.name +
+      " · " +
+      days[c.day] +
+      "요일 " +
+      span(c.start, c.end) +
+      " · 클릭하거나 끌어서 추가";
+    btn.ondragstart = (ev) => {
+      drag = { type: "catalog", c };
+      ev.dataTransfer.setData("text/plain", "yesol");
+      ev.dataTransfer.effectAllowed = "copy";
+    };
+    btn.ondragend = () => (drag = null);
+    btn.onclick = () =>
+      openEditor({
+        category: c.category,
+        day: c.day,
+        course: c,
+        start: c.start,
+        end: c.end,
+      });
+    if (schoolEditMode && (c.category === "custom" || c.category === "after")) {
+      btn.draggable = false;
+      btn.ondragstart = null;
+      btn.onclick = () => openSchoolEditor(c.category, c);
+      btn.classList.add("school-edit-card");
+      const edit = document.createElement("span");
+      edit.className = "school-edit-label";
+      edit.textContent = "편집";
+      btn.append(edit);
+    }
+    return btn;
+  }
+  function makeSourceTable(container, rows) {
+    const tbl = document.createElement("table");
+    tbl.className = "source-table";
+    tbl.innerHTML =
+      "<thead><tr>" +
+      days.map((d) => '<th scope="col">' + d + "요일</th>").join("") +
+      "</tr></thead>";
+    const tb = document.createElement("tbody");
+    for (const cells of rows) {
+      const tr = document.createElement("tr");
+      for (const contents of cells) {
+        const td = document.createElement("td"),
+          div = document.createElement("div");
+        div.className = "source-cell";
+        if (contents.title) {
+          const t = document.createElement("span");
+          t.className = "source-time";
+          t.textContent = contents.title;
+          div.append(t);
+        }
+        for (const c of contents.courses) div.append(sourceCard(c));
+        if (!contents.courses.length) {
+          const t = document.createElement("span");
+          t.className = "source-empty";
+          t.textContent = "해당 없음";
+          div.append(t);
+        }
+        td.append(div);
+        tr.append(td);
+      }
+      tb.append(tr);
+    }
+    tbl.append(tb);
+    container.replaceChildren(tbl);
+  }
+  let schoolEditMode = false,
+    editingSchool = null;
+  const schoolTools = document.createElement("div");
+  schoolTools.className = "school-tools";
+  schoolTools.innerHTML =
+    '<div><b>학교 시간표 관리</b><small id="schoolStatus"></small></div><div class="school-tool-buttons"><button type="button" id="editSchool">시간표 편집</button><button type="button" id="restoreSchool">기본값 불러오기</button></div>';
+  catalogPanel.prepend(schoolTools);
+  const customAdd = document.createElement("button");
+  customAdd.type = "button";
+  customAdd.className = "school-add";
+  customAdd.textContent = "+ 맞춤형 과목 추가";
+  document.getElementById("customTable").before(customAdd);
+  const afterAdd = document.createElement("button");
+  afterAdd.type = "button";
+  afterAdd.className = "school-add";
+  afterAdd.textContent = "+ 방과후 과목 추가";
+  document.getElementById("afterTable").before(afterAdd);
+  const schoolDialog = document.createElement("dialog");
+  schoolDialog.id = "schoolDialog";
+  schoolDialog.innerHTML =
+    '<form id="schoolForm" novalidate><h2 id="schoolDialogTitle">과목 편집</h2><p class="muted" id="schoolDialogMode"></p><div class="form-grid" style="margin-top:12px"><div class="field full"><label for="schoolName">과목명</label><input id="schoolName" maxlength="80"></div><div class="field"><label for="schoolDay">요일</label><select id="schoolDay"></select></div><div class="field" id="schoolSlotField"><label for="schoolSlot">시간대</label><select id="schoolSlot"><option value="A">A반</option><option value="B">B반</option></select></div><div class="field"><label for="schoolStart">시작</label><input id="schoolStart" type="time"></div><div class="field"><label for="schoolEnd">종료</label><input id="schoolEnd" type="time"></div><div class="field full"><label for="schoolMax">수강 대상 (1학년 포함)</label><select id="schoolMax"></select></div></div><p class="muted" style="margin-top:9px">저장한 과목은 모든 계획에 공통 적용됩니다. 이미 배치된 같은 과목도 수정된 시간과 요일로 변경됩니다.</p><p id="schoolFormError" class="danger" role="alert"></p><div class="dialog-actions"><button type="button" id="schoolDelete" class="danger">과목 삭제</button><button type="button" id="schoolCancel">취소</button><button type="submit" class="primary">저장</button></div></form>';
+  document.body.append(schoolDialog);
+  function openSchoolEditor(category, record) {
+    const p = P(),
+      d = record?.day ?? day;
+    editingSchool = {
+      category,
+      record: record ? clone(record) : null,
+      mode: p.mode,
+    };
+    $("schoolDialogTitle").textContent =
+      (category === "custom" ? "맞춤형" : "방과후") +
+      (record ? " 과목 수정" : " 과목 추가");
+    $("schoolDialogMode").textContent =
+      (p.mode === "term" ? "학기 중" : "방학 중") + " · 1학년 시간표";
+    $("schoolName").value = record?.subject ?? record?.name ?? "";
+    $("schoolDay").innerHTML = days
+      .map((v, i) => '<option value="' + i + '">' + v + "요일</option>")
+      .join("");
+    $("schoolDay").value = d;
+    $("schoolSlotField").hidden = category === "custom";
+    $("schoolSlot").value = record?.slot || "A";
+    const st =
+      record?.start ??
+      (category === "custom"
+        ? inTerm(p)
+          ? A(d)
+          : schoolData.vacation.customStart
+        : inTerm(p)
+          ? A(d)
+          : schoolData.vacation.aStart);
+    const en =
+      record?.end ??
+      (category === "custom"
+        ? inTerm(p)
+          ? st + schoolData.term.customMinutes
+          : schoolData.vacation.customEnd
+        : st +
+          (inTerm(p)
+            ? schoolData.term.classMinutes
+            : schoolData.vacation.classMinutes));
+    $("schoolStart").value = fmt(st);
+    $("schoolEnd").value = fmt(en);
+    $("schoolMax").innerHTML = Array.from(
+      { length: category === "custom" ? 2 : 6 },
+      (_, i) =>
+        '<option value="' +
+        (i + 1) +
+        '">' +
+        (i === 0 ? "1학년" : "1~" + (i + 1) + "학년") +
+        "</option>",
+    ).join("");
+    $("schoolMax").value = record?.max ?? 2;
+    $("schoolDelete").hidden = !record;
+    $("schoolFormError").textContent = "";
+    schoolDialog.showModal();
+    $("schoolName").focus();
+  }
+  $("schoolCancel").onclick = () => schoolDialog.close();
+  $("schoolForm").onsubmit = (ev) => {
+    ev.preventDefault();
+    const { category, record, mode } = editingSchool,
+      name = $("schoolName").value.trim(),
+      d = Number($("schoolDay").value),
+      st = mins($("schoolStart").value),
+      en = mins($("schoolEnd").value),
+      max = Number($("schoolMax").value),
+      slot = $("schoolSlot").value;
+    if (
+      !name ||
+      !Number.isInteger(st) ||
+      !Number.isInteger(en) ||
+      st < 0 ||
+      en > 1439 ||
+      st >= en
+    ) {
+      $("schoolFormError").textContent =
+        "과목명과 시작·종료 시간을 확인하세요.";
+      return;
+    }
+    const c = {
+      id: record?.id || "school-" + uid(),
+      category,
+      day: d,
+      name: category === "after" ? name + " " + slot + "반" : name,
+      start: st,
+      end: en,
+      min: 1,
+      max,
+      ...(category === "after" ? { subject: name, slot } : {}),
+    };
+    const list = mutableCatalog()[mode];
+    if (
+      list.some(
+        (x) =>
+          x.id !== c.id &&
+          x.category === category &&
+          x.day === d &&
+          x.name === c.name &&
+          x.start === st &&
+          x.end === en,
+      )
+    ) {
+      $("schoolFormError").textContent =
+        "동일한 과목이 이미 등록되어 있습니다.";
+      return;
+    }
+    const i = list.findIndex((x) => x.id === c.id);
+    if (i < 0) list.push(c);
+    else {
+      list[i] = c;
+      updateScheduledCourse(mode, c);
+    }
+    schoolDialog.close();
+    render();
+    notify(record ? "학교 과목을 수정했습니다." : "학교 과목을 추가했습니다.");
+  };
+  $("schoolDelete").onclick = () => {
+    const { record, mode } = editingSchool;
+    if (!record) return;
+    schoolDialog.close();
+    modal(
+      "학교 과목 삭제",
+      record.name +
+        "을(를) 오른쪽 시간표에서 삭제할까요? 이미 왼쪽에 배치된 일정은 남겨 두며 불가로 표시합니다.",
+      null,
+      () => {
+        const list = mutableCatalog()[mode];
+        state.schoolCatalog[mode] = list.filter((c) => c.id !== record.id);
+        render();
+        notify("학교 과목을 삭제했습니다.");
+      },
+      "삭제",
+    );
+  };
+  $("editSchool").onclick = () => {
+    schoolEditMode = !schoolEditMode;
+    renderCatalog();
+  };
+  $("restoreSchool").onclick = () =>
+    modal(
+      "학교 기본 시간표 불러오기",
+      "학기와 방학의 맞춤형·방과후 시간표 수정사항을 예솔초 안내자료 기준 기본값으로 되돌립니다. 외부학원과 계획은 유지됩니다. 기존 기본 과목 일정은 원래 시간으로 복원되고, 직접 추가한 학교 과목은 불가로 표시됩니다.",
+      null,
+      () => {
+        restoreCatalog();
+        schoolEditMode = false;
+        render();
+        notify("학교 기본 시간표를 복원했습니다.");
+      },
+      "기본값 복원",
+    );
+  customAdd.onclick = () => openSchoolEditor("custom", null);
+  afterAdd.onclick = () => openSchoolEditor("after", null);
+  // Responsive controls: shared timetable state; only its presentation changes.
+  const VIEW_KEY = "yesol-planner-view-v3";
+  function classifyLayout(width, mode) {
+    if (mode === "phone") return "phone";
+    if (mode === "pc") return "pc";
+    if (mode === "tablet")
+      return width >= 900 ? "tablet-landscape" : "tablet-portrait";
+    return width >= 1400
+      ? "pc"
+      : width >= 900
+        ? "tablet-landscape"
+        : width >= 600
+          ? "tablet-portrait"
+          : "phone";
+  }
+  let viewPrefs = {
+    mode: "auto",
+    day: 0,
+    phoneWeek: false,
+    settings: false,
+    stats: false,
+    tools: false,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(VIEW_KEY));
+    if (saved && ["auto", "pc", "tablet", "phone"].includes(saved.mode)) {
+      viewPrefs = {
+        ...viewPrefs,
+        ...saved,
+        day:
+          Number.isInteger(saved.day) && saved.day >= 0 && saved.day <= 4
+            ? saved.day
+            : 0,
+        phoneWeek: !!saved.phoneWeek,
+        settings: !!saved.settings,
+        stats: !!saved.stats,
+        tools: !!saved.tools,
+      };
+    }
+  } catch {}
+  function saveView() {
+    try {
+      localStorage.setItem(VIEW_KEY, JSON.stringify(viewPrefs));
+    } catch {}
+  }
+  const root = document.documentElement,
+    viewBar = document.createElement("section");
+  viewBar.className = "view-controls no-print";
+  viewBar.setAttribute("aria-label", "화면 모드 설정");
+  viewBar.innerHTML =
+    '<div class="view-mode-group"><label for="layoutMode">화면 모드</label><select id="layoutMode"><option value="auto">자동</option><option value="pc">PC</option><option value="tablet">태블릿</option><option value="phone">휴대폰</option></select><span id="layoutStatus" class="view-status" role="status"></span></div><div class="phone-controls"><button type="button" id="settingsToggle" aria-controls="planToolbar">계획 설정</button><button type="button" id="statsToggle" aria-controls="metrics">통계 보기</button><button type="button" id="toolsToggle" aria-controls="exportTools">내보내기</button></div><p class="phone-plan-summary" id="phonePlanSummary"></p>';
+  const toolbar = document.querySelector(".toolbar");
+  toolbar.id = "planToolbar";
+  toolbar.before(viewBar);
+  document.querySelector(".top-actions").id = "exportTools";
+  const mobileNav = document.createElement("section");
+  mobileNav.className = "mobile-navigation no-print";
+  mobileNav.setAttribute("aria-label", "휴대폰 요일별 시간표");
+  mobileNav.innerHTML =
+    '<div class="mobile-day-nav" id="mobileDays"></div><div class="mobile-view-actions"><div class="view-segment" role="group" aria-label="시간표 보기"><button type="button" id="dayView">요일별</button><button type="button" id="weekView">주간 전체</button></div><button type="button" id="morningView" title="시간표 상단으로 이동">오전 ↑</button><button type="button" id="afternoonView" title="방과후 시간으로 이동">오후 ↓</button><button type="button" id="courseJump">과목 선택 ↓</button></div><p id="mobileViewNote" class="muted"></p>';
+  const boardTop = boardPanel.querySelector(".board-top");
+  boardTop.append(mobileNav);
+  const phoneSourceHeading = document.createElement("p");
+  phoneSourceHeading.className = "phone-source-heading muted";
+  catalogPanel.prepend(phoneSourceHeading);
+  $("mobileDays").innerHTML = days
+    .map(
+      (d, i) =>
+        '<button type="button" data-mobile-day="' +
+        i +
+        '" aria-pressed="false">' +
+        d +
+        "</button>",
+    )
+    .join("");
+  function applyDayClasses() {
+    const chosen = String(day);
+    for (const head of $("board").querySelectorAll(".head")) {
+      const b = head.querySelector("[data-day]");
+      if (b) {
+        head.dataset.uiDay = b.dataset.day;
+        head.classList.toggle("selected-day", b.dataset.day === chosen);
+      }
+    }
+    for (const col of $("board").querySelectorAll(".day-col")) {
+      col.dataset.uiDay = col.dataset.dayCol;
+      col.classList.toggle("selected-day", col.dataset.dayCol === chosen);
+    }
+    for (const table of catalogPanel.querySelectorAll(".source-table")) {
+      for (const tr of table.rows) {
+        [...tr.cells].forEach((cell, i) => {
+          cell.dataset.uiDay = String(i);
+          cell.classList.toggle("selected-day", String(i) === chosen);
+        });
+      }
+    }
+    for (const b of $("mobileDays").querySelectorAll("button")) {
+      const active = b.dataset.mobileDay === chosen;
+      b.setAttribute("aria-pressed", String(active));
+      b.classList.toggle("active", active);
+    }
+    phoneSourceHeading.textContent =
+      days[day] + "요일 수강 가능 과목 · 과목을 터치하여 시간표에 추가";
+    if (viewPrefs.day !== day) {
+      viewPrefs.day = day;
+      saveView();
+    }
+  }
+  function setMobileDay(i) {
+    day = i;
+    originalDay.value = i;
+    render();
+    applyDayClasses();
+  }
+  $("mobileDays")
+    .querySelectorAll("button")
+    .forEach(
+      (b) => (b.onclick = () => setMobileDay(Number(b.dataset.mobileDay))),
+    );
+  const modeNames = {
+    pc: "PC",
+    "tablet-landscape": "태블릿 가로",
+    "tablet-portrait": "태블릿 세로",
+    phone: "휴대폰",
+  };
+  function scrollBoardTo(t) {
+    const rail = boardPanel.querySelector(".board-scroll");
+    if (rail) rail.scrollTop = Math.max(0, (t - startView) * scale);
+  }
+  function applyLayout({ jump = false } = {}) {
+    const previous = root.dataset.layout,
+      next = classifyLayout(window.innerWidth, viewPrefs.mode);
+    root.dataset.layout = next;
+    root.dataset.viewMode = viewPrefs.mode;
+    root.dataset.phoneWeek = String(viewPrefs.phoneWeek);
+    root.dataset.phoneSettings = String(viewPrefs.settings);
+    root.dataset.phoneStats = String(viewPrefs.stats);
+    root.dataset.phoneTools = String(viewPrefs.tools);
+    $("layoutMode").value = viewPrefs.mode;
+    $("layoutStatus").textContent =
+      (viewPrefs.mode === "auto" ? "자동 적용 · " : "선택 적용 · ") +
+      modeNames[next];
+    $("settingsToggle").textContent = viewPrefs.settings
+      ? "계획 설정 닫기"
+      : "계획 설정";
+    $("statsToggle").textContent = viewPrefs.stats ? "통계 닫기" : "통계 보기";
+    $("toolsToggle").textContent = viewPrefs.tools
+      ? "내보내기 닫기"
+      : "내보내기";
+    for (const [id, open] of [
+      ["settingsToggle", viewPrefs.settings],
+      ["statsToggle", viewPrefs.stats],
+      ["toolsToggle", viewPrefs.tools],
+    ])
+      $(id).setAttribute("aria-expanded", String(open));
+    $("dayView").setAttribute("aria-pressed", String(!viewPrefs.phoneWeek));
+    $("weekView").setAttribute("aria-pressed", String(viewPrefs.phoneWeek));
+    $("dayView").classList.toggle("active", !viewPrefs.phoneWeek);
+    $("weekView").classList.toggle("active", viewPrefs.phoneWeek);
+    $("mobileViewNote").textContent = viewPrefs.phoneWeek
+      ? "주간 전체를 좌우로 스크롤하세요. 과목표는 선택 요일만 표시됩니다."
+      : "선택 요일을 크게 표시합니다. 오전·오후 버튼으로 시간대를 이동하세요.";
+    const result = compute(P());
+    $("phonePlanSummary").textContent =
+      P().name +
+      " · " +
+      (inTerm(P()) ? "학기 중" : "방학 중") +
+      " · " +
+      result.errors +
+      "건 불가 / " +
+      result.warnings +
+      "건 주의";
+    applyDayClasses();
+    if (next === "phone" && (previous !== "phone" || jump)) {
+      scrollBoardTo(inTerm(P()) ? 720 : 540);
+    }
+  }
+  $("layoutMode").onchange = () => {
+    viewPrefs.mode = $("layoutMode").value;
+    saveView();
+    applyLayout({ jump: true });
+  };
+  for (const [id, key] of [
+    ["settingsToggle", "settings"],
+    ["statsToggle", "stats"],
+    ["toolsToggle", "tools"],
+  ])
+    $(id).onclick = () => {
+      viewPrefs[key] = !viewPrefs[key];
+      saveView();
+      applyLayout();
+      if (key === "tools" && viewPrefs.tools)
+        document
+          .querySelector(".top-actions")
+          .scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+  $("dayView").onclick = () => {
+    viewPrefs.phoneWeek = false;
+    saveView();
+    applyLayout();
+  };
+  $("weekView").onclick = () => {
+    viewPrefs.phoneWeek = true;
+    saveView();
+    applyLayout();
+  };
+  $("morningView").onclick = () => scrollBoardTo(inTerm(P()) ? 510 : 540);
+  $("afternoonView").onclick = () => scrollBoardTo(inTerm(P()) ? 780 : 720);
+  $("courseJump").onclick = () =>
+    catalogPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  let nextLayoutFrame = 0;
+  window.addEventListener("resize", () => {
+    if (nextLayoutFrame) cancelAnimationFrame(nextLayoutFrame);
+    nextLayoutFrame = requestAnimationFrame(() => {
+      applyLayout();
+      nextLayoutFrame = 0;
+    });
+  });
+  day = viewPrefs.day;
+  originalDay.value = day;
+  render();
+
+  const sourceLabel = document.createElement("span");
+  sourceLabel.className = "muted";
+  sourceLabel.textContent = dataSource;
+  document.querySelector(".toolbar").append(sourceLabel);
+})().catch((error) => {
+  console.error(error);
+  const p = document.createElement("p");
+  p.setAttribute("role", "alert");
+  p.textContent =
+    "시간표를 불러오지 못했습니다. 파일 구성과 브라우저 콘솔을 확인하세요.";
+  document.querySelector("main").prepend(p);
+});
