@@ -1,0 +1,11 @@
+{
+  "name": "yesol-school-planner",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/logic.test.mjs",
+    "test:dom": "node --test tests/dom.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^27.0.0"
+  }
+}

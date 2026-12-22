@@ -172,10 +172,13 @@
         state.plans.length > 0 &&
         state.plans.length <= 50 &&
         state.plans.some((plan) => plan.id === state.active) &&
+        new Set(state.plans.map((plan) => plan.id)).size ===
+          state.plans.length &&
         state.plans.every(
           (plan) =>
             plan &&
             typeof plan.name === "string" &&
+            plan.name.length <= 100 &&
             typeof plan.id === "string" &&
             ["term", "vac"].includes(plan.mode) &&
             [0, 1020, 1140].includes(plan.care) &&
@@ -190,6 +193,19 @@
             plan.mom < 1440 &&
             plan.work <= 960 &&
             plan.commute <= 180 &&
+            ["dadWork", "dadCommute", "momWork", "momCommute"].every(
+              (key) =>
+                plan[key] === undefined ||
+                (Number.isFinite(plan[key]) && plan[key] >= 0),
+            ) &&
+            (plan.dadWork === undefined || plan.dadWork <= 960) &&
+            (plan.momWork === undefined || plan.momWork <= 960) &&
+            (plan.dadCommute === undefined || plan.dadCommute <= 180) &&
+            (plan.momCommute === undefined || plan.momCommute <= 180) &&
+            ["selfOK", "rideOK", "earlyOK"].every(
+              (key) =>
+                plan[key] === undefined || typeof plan[key] === "boolean",
+            ) &&
             Array.isArray(plan.externalCatalog) &&
             plan.externalCatalog.length <= 200 &&
             plan.externalCatalog.every(
@@ -211,6 +227,8 @@
                 Array.isArray(plan.schedules[mode].events) &&
                 plan.schedules[mode].events.length <= 500 &&
                 plan.schedules[mode].events.every(isEvent) &&
+                new Set(plan.schedules[mode].events.map((event) => event.id))
+                  .size === plan.schedules[mode].events.length &&
                 Array.isArray(plan.schedules[mode].release) &&
                 plan.schedules[mode].release.length === 5 &&
                 plan.schedules[mode].release.every(
@@ -219,6 +237,64 @@
             ),
         ),
     );
+  }
+
+  function migrateState(candidate) {
+    if (
+      !candidate ||
+      candidate.version !== 1 ||
+      !Array.isArray(candidate.plans)
+    ) {
+      return candidate;
+    }
+    const migrated = clone(candidate);
+    for (const plan of migrated.plans) {
+      if (!plan || typeof plan !== "object") continue;
+      plan.grade = Number.isInteger(plan.grade) ? plan.grade : 1;
+      plan.group = [1, 2].includes(plan.group) ? plan.group : 1;
+      plan.mode = ["term", "vac"].includes(plan.mode) ? plan.mode : "term";
+      plan.care = [0, 1020, 1140].includes(plan.care) ? plan.care : 0;
+      plan.dad = Number.isFinite(plan.dad) ? plan.dad : 570;
+      plan.mom = Number.isFinite(plan.mom) ? plan.mom : 480;
+      plan.work = Number.isFinite(plan.work) ? plan.work : 540;
+      plan.commute = Number.isFinite(plan.commute) ? plan.commute : 30;
+      plan.dadWork = Number.isFinite(plan.dadWork) ? plan.dadWork : plan.work;
+      plan.dadCommute = Number.isFinite(plan.dadCommute)
+        ? plan.dadCommute
+        : plan.commute;
+      plan.momWork = Number.isFinite(plan.momWork) ? plan.momWork : plan.work;
+      plan.momCommute = Number.isFinite(plan.momCommute)
+        ? plan.momCommute
+        : plan.commute;
+      for (const key of ["selfOK", "rideOK", "earlyOK"]) {
+        plan[key] = typeof plan[key] === "boolean" ? plan[key] : false;
+      }
+      if (!Array.isArray(plan.externalCatalog)) plan.externalCatalog = [];
+      if (!plan.schedules || typeof plan.schedules !== "object") {
+        plan.schedules = {};
+      }
+      for (const mode of ["term", "vac"]) {
+        if (!plan.schedules[mode] || typeof plan.schedules[mode] !== "object") {
+          plan.schedules[mode] = {
+            events: [],
+            release: [1000, 1000, 1000, 1000, 1000],
+          };
+        }
+        if (!Array.isArray(plan.schedules[mode].events)) {
+          plan.schedules[mode].events = [];
+        }
+        if (
+          !Array.isArray(plan.schedules[mode].release) ||
+          plan.schedules[mode].release.length !== 5
+        ) {
+          plan.schedules[mode].release = [1000, 1000, 1000, 1000, 1000];
+        }
+      }
+    }
+    if (!migrated.plans.some((plan) => plan?.id === migrated.active)) {
+      migrated.active = migrated.plans[0]?.id;
+    }
+    return migrated;
   }
 
   function createPlannerLogic(schoolData) {
@@ -349,6 +425,10 @@
         mom: 480,
         work: 540,
         commute: 30,
+        dadWork: 540,
+        dadCommute: 30,
+        momWork: 540,
+        momCommute: 30,
         selfOK: false,
         rideOK: false,
         earlyOK: false,
@@ -427,8 +507,15 @@
       let totalEducation = 0;
       let totalGap = 0;
       const allEvents = termEvents(plan);
-      const parentArrival =
-        Math.min(plan.mom, plan.dad) + plan.work + plan.commute;
+      const dadArrival =
+        plan.dad +
+        (plan.dadWork ?? plan.work) +
+        (plan.dadCommute ?? plan.commute);
+      const momArrival =
+        plan.mom +
+        (plan.momWork ?? plan.work) +
+        (plan.momCommute ?? plan.commute);
+      const parentArrival = Math.min(dadArrival, momArrival);
       const issue = (day, message, ids = [], level = "err") => {
         issues.push({ day, msg: message, level });
         if (level === "err") ids.forEach((id) => bad.add(id));
@@ -445,12 +532,12 @@
       }
       if (plan.care && plan.grade > 2)
         issue(null, "오후돌봄은 1~2학년 대상입니다.");
+      const dropOffTime = inTerm(plan)
+        ? schoolData.term.schoolStart
+        : schoolData.vacation.careStart;
       if (
-        Math.max(plan.dad, plan.mom) <
-        (inTerm(plan)
-          ? schoolData.term.schoolStart
-          : schoolData.vacation.careStart) +
-          plan.commute
+        plan.dad < dropOffTime + (plan.dadCommute ?? plan.commute) &&
+        plan.mom < dropOffTime + (plan.momCommute ?? plan.commute)
       ) {
         issue(null, "등교 후 출근 가능한 부모가 없습니다.");
       }
@@ -852,6 +939,7 @@
     isEvent,
     validSchoolCatalog,
     validBackup,
+    migrateState,
     createPlannerLogic,
   };
 });

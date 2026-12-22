@@ -17,6 +17,7 @@
     escapeHtml: esc,
     layoutEvents,
     validBackup,
+    migrateState,
   } = logicModule;
   const {
     baseCatalog,
@@ -89,7 +90,7 @@
   let recoveredRawState = false;
   try {
     const rawText = localStorage.getItem(KEY);
-    const raw = rawText ? JSON.parse(rawText) : null;
+    const raw = rawText ? migrateState(JSON.parse(rawText)) : null;
     if (validBackup(raw)) {
       state = raw;
     } else {
@@ -202,13 +203,13 @@
       .join("");
     $("parentInfo").innerHTML =
       "아빠 " +
-      span(p.dad, p.dad + p.work) +
+      span(p.dad, p.dad + (p.dadWork ?? p.work)) +
       " → " +
-      fmt(p.dad + p.work + p.commute) +
+      fmt(p.dad + (p.dadWork ?? p.work) + (p.dadCommute ?? p.commute)) +
       " 도착<br>엄마 " +
-      span(p.mom, p.mom + p.work) +
+      span(p.mom, p.mom + (p.momWork ?? p.work)) +
       " → " +
-      fmt(p.mom + p.work + p.commute) +
+      fmt(p.mom + (p.momWork ?? p.work) + (p.momCommute ?? p.commute)) +
       " 도착<br>등교 후 회사 도착 예상 " +
       fmt(
         (inTerm(p)
@@ -859,7 +860,8 @@
     $("file").value = "";
     if (!f) return;
     try {
-      const v = JSON.parse(await f.text());
+      if (f.size > 2 * 1024 * 1024) throw new Error("backup too large");
+      const v = migrateState(JSON.parse(await f.text()));
       if (!validBackup(v)) throw new Error("wrong format");
       modal(
         "백업 불러오기",
