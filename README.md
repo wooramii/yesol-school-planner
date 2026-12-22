@@ -25,8 +25,12 @@
 Node.js가 설치된 환경에서 다음 명령으로 핵심 로직을 검사합니다.
 
 ```bash
-node --test tests/logic.test.mjs
+npm ci
+npm test
+npm run test:dom
 ```
+
+GitHub에 push하거나 PR을 만들면 같은 테스트가 자동 실행됩니다.
 
 ## GitHub Pages 배포
 

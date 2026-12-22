@@ -148,3 +148,41 @@ test("겹치는 일정은 서로 다른 레인에 배치한다", () => {
   );
   assert.equal(laidOut.find((event) => event.id === "c").lanes, 1);
 });
+
+test("이전 저장 형식을 현재 형식으로 보완한다", () => {
+  const state = logic.initialState();
+  delete state.plans[0].externalCatalog;
+  delete state.plans[0].dadWork;
+  delete state.plans[0].selfOK;
+  state.active = "missing";
+  const migrated = logicModule.migrateState(state);
+  assert.equal(logicModule.validBackup(migrated), true);
+  assert.equal(migrated.active, migrated.plans[0].id);
+  assert.equal(migrated.plans[0].dadWork, migrated.plans[0].work);
+});
+
+test("부모별 근무·통근시간으로 가장 이른 도착시간을 계산한다", () => {
+  const plan = emptyPlan({
+    dad: 570,
+    dadWork: 480,
+    dadCommute: 0,
+    mom: 480,
+    momWork: 720,
+    momCommute: 30,
+  });
+  assert.equal(logic.compute(plan).left, 1050);
+});
+
+test("중복된 계획과 일정 ID를 거부한다", () => {
+  const state = logic.initialState();
+  state.plans[1].id = state.plans[0].id;
+  assert.equal(logicModule.validBackup(state), false);
+
+  const plan = emptyPlan();
+  const event = logic.externalEvent("학원", 0);
+  plan.schedules.term.events.push(event, { ...event });
+  assert.equal(
+    logicModule.validBackup({ version: 1, active: plan.id, plans: [plan] }),
+    false,
+  );
+});
